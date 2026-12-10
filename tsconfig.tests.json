@@ -9,6 +9,7 @@
     "backend/src",
     "backend/core/src",
     "backend/scripts",
-    "backend/tests"
+    "backend/tests",
+    "shared"
   ]
 }

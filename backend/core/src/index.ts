@@ -9,12 +9,18 @@
 //   6. findFormulaCells  passing cells that a spreadsheet would run as a formula block export
 import { parse } from "csv-parse/sync";
 import { AppError } from "./errors.js";
+import { FORMULA_PREFIX } from "./export.js";
+import { appConfig } from "../../../shared/app.config.js";
 export { AppError } from "./errors.js";
-export { exportCSV } from "./export.js";
+export { exportCSV, exportRows } from "./export.js";
 
-export const FIELDS = ["name", "email", "department"] as const;
+export const FIELDS = Object.keys(appConfig.csv.columns) as readonly (keyof typeof appConfig.csv.columns)[];
 export type Field = (typeof FIELDS)[number];
-export const LIMITS = { bytes: 1048576, records: 5000, field: 4096 };
+export const LIMITS = {
+  bytes: appConfig.csv.maxFileBytes,
+  records: appConfig.csv.maxDataRecords,
+  field: appConfig.csv.maxFieldCodePoints,
+};
 
 export type Issue = {
   field: Field | "record";
@@ -42,16 +48,19 @@ export type Result = Summary & {
   };
 };
 
-const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/u;
-// A cell is unsafe to export if, after leading spaces, it starts with
-// = + - @ (formula) or a tab/CR/LF (can hide a formula on the next line).
-const FORMULA_PREFIX = /^\s*[=+@\-\t\r\n]/u;
+const EMAIL = new RegExp(appConfig.csv.columns.email.format, "u");
 
-export function inspect(input: Uint8Array): Omit<Result, "id" | "createdAt"> {
+/** Steps 1-3: every record of the file, unfiltered, exactly as the parser read it. */
+export function readRecords(input: Uint8Array): string[][] {
   if (input.byteLength > LIMITS.bytes)
-    throw new AppError(413, "FILE_LIMIT", "CSV exceeds 1 MiB.");
+    throw new AppError(413, "FILE_LIMIT", appConfig.messages.fileTooLarge(LIMITS.bytes / 1_048_576));
   const records = parseRecords(decodeUtf8(input));
   checkLimits(records);
+  return records;
+}
+
+export function inspect(input: Uint8Array): Omit<Result, "id" | "createdAt"> {
+  const records = readRecords(input);
   const headers = readHeaders(records[0]);
 
   const passing: Row[] = [];
@@ -96,7 +105,7 @@ function decodeUtf8(input: Uint8Array): string {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(input);
   } catch {
-    throw new AppError(422, "INVALID_UTF8", "Use a UTF-8 CSV file.");
+    throw new AppError(422, "INVALID_UTF8", appConfig.messages.invalidUtf8);
   }
 }
 
@@ -112,7 +121,7 @@ function parseRecords(text: string): string[][] {
     throw new AppError(
       422,
       "CSV_SYNTAX",
-      "CSV quotes or record structure could not be read.",
+      appConfig.messages.csvSyntax,
     );
   }
 }
@@ -122,17 +131,17 @@ function checkLimits(records: string[][]) {
     throw new AppError(
       422,
       "EMPTY_CSV",
-      "Include a header and at least one data record.",
+      appConfig.messages.emptyCsv,
     );
   if (records.length - 1 > LIMITS.records)
-    throw new AppError(413, "RECORD_LIMIT", "CSV exceeds 5,000 data records.");
+    throw new AppError(413, "RECORD_LIMIT", appConfig.messages.tooManyRecords(LIMITS.records));
   // Array.from counts characters (code points), not UTF-16 units.
   const tooLong = (cell: string) => Array.from(cell).length > LIMITS.field;
   if (records.some((row) => row.some(tooLong)))
     throw new AppError(
       413,
       "FIELD_LIMIT",
-      "A CSV field exceeds 4,096 characters.",
+      appConfig.messages.fieldTooLong(LIMITS.field),
     );
 }
 
@@ -146,7 +155,7 @@ function readHeaders(firstRow: string[]): Field[] {
     throw new AppError(
       422,
       "HEADERS",
-      "Use exactly name, email, department in any order.",
+      appConfig.messages.requiredHeaders,
     );
   return header as Field[];
 }
@@ -168,35 +177,34 @@ function checkRecord(
     ];
 
   const value = (field: Field) => cells[headers.indexOf(field)].trim();
-  const issues: Issue[] = [];
-  for (const field of FIELDS)
-    if (!value(field))
-      issues.push({ field, code: "REQUIRED", message: `Enter ${field}.` });
+  const issues = FIELDS.flatMap((field) => validateRequired(field, value(field)));
   const email = value("email");
-  if (email && !EMAIL.test(email))
-    issues.push({
-      field: "email",
-      code: "EMAIL_FORMAT",
-      message: "Use an email with a local part and dotted domain.",
-    });
+  issues.push(...validateEmail(email));
   if (issues.length) return issues;
 
-  // Duplicates are only checked for otherwise-valid rows, so the first
-  // *passing* row keeps the email and later ones are rejected.
+  return detectDuplicateEmail(email, seenEmails, record);
+}
+
+/** Required-field rule. Whitespace only remains missing after the caller trims values. */
+function validateRequired(field: Field, value: string): Issue[] {
+  return value ? [] : [{ field, code: "REQUIRED", message: `Enter ${field}.` }];
+}
+
+/** Shape-only email rule; it does not attempt a deliverability check. */
+function validateEmail(email: string): Issue[] {
+  return email && !EMAIL.test(email)
+    ? [{ field: "email", code: "EMAIL_FORMAT", message: "Use an email with a local part and dotted domain." }]
+    : [];
+}
+
+/** Duplicate rule runs only after local rules pass, so rejected rows never reserve addresses. */
+function detectDuplicateEmail(email: string, seenEmails: Map<string, number>, record: number): Issue[] {
   const key = email.toLowerCase();
   const originalRecord = seenEmails.get(key);
-  if (originalRecord === undefined) {
-    seenEmails.set(key, record);
-    return [];
-  }
-  return [
-    {
-      field: "email",
-      code: "DUPLICATE_EMAIL",
-      message: `Already used by passing record ${originalRecord}.`,
-      originalRecord,
-    },
-  ];
+  if (originalRecord !== undefined)
+    return [{ field: "email", code: "DUPLICATE_EMAIL", message: `Already used by passing record ${originalRecord}.`, originalRecord }];
+  seenEmails.set(key, record);
+  return [];
 }
 
 function findFormulaCells(passing: Row[], headers: Field[]) {

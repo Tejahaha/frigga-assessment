@@ -1,25 +1,11 @@
 // Server entry point: read env, connect Mongo (best effort), listen, stop cleanly.
 import { createApp } from "./app.js";
 import { Repository } from "./repository.js";
+import { googleConfigFromEnv } from "./google.js";
+import { readServerEnv } from "./lib/env.js";
 
-const port = Number(process.env.PORT ?? 3000);
-const host = process.env.HOST ?? "127.0.0.1";
-const db = process.env.MONGO_DB ?? "csv_preflight";
-const uri = process.env.MONGO_URI ?? "mongodb://127.0.0.1:27017";
-
-// Local-only by design: loopback host, and DB name must start with csv_preflight.
-// The error never echoes the values (they may hold credentials).
-if (
-  !Number.isInteger(port) ||
-  port < 1 ||
-  port > 65535 ||
-  !["127.0.0.1", "::1"].includes(host) ||
-  !/^csv_preflight(?:_[a-zA-Z0-9_]+)?$/.test(db) ||
-  !/^mongodb(?:\+srv)?:\/\//.test(uri)
-)
-  throw new Error(
-    "Invalid environment: check HOST, PORT, MONGO_URI and MONGO_DB.",
-  );
+const env = readServerEnv(process.env);
+const { port, host, mongoDb: db, mongoUri: uri } = env;
 let repo: Repository;
 try {
   repo = new Repository(uri, db);
@@ -33,7 +19,9 @@ try {
 } catch {
   console.error(JSON.stringify({ event: "database_unavailable" }));
 }
-const server = createApp(repo).listen(port, host, () =>
+// Optional: Google Sheets import is off unless GOOGLE_CLIENT_ID/SECRET are set.
+const google = googleConfigFromEnv(env.values, port);
+const server = createApp(repo, undefined, google).listen(port, host, () =>
   console.log(JSON.stringify({ event: "listening", host, port })),
 );
 server.requestTimeout = 10_000;

@@ -13,6 +13,7 @@ for (const task of [
   "test:integration",
   "build",
   "test:e2e",
+  "test:import",
   "test:ui",
   "test:hero",
   "test:ghost",

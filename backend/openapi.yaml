@@ -57,6 +57,72 @@ paths:
                     }
         "400": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /api/google/status:
+    get:
+      summary: Whether Google Sheets import is configured and this browser session is connected. Never returns tokens.
+      responses:
+        "200":
+          description: Status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [configured, connected]
+                properties:
+                  configured: { type: boolean }
+                  connected: { type: boolean }
+  /api/google/start:
+    get:
+      summary: Starts OAuth (scope drive.file) in a pop-up. Sets an httpOnly session cookie and redirects to Google consent.
+      responses:
+        "302": { description: Redirect to Google consent }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/google/callback:
+    get:
+      summary: OAuth redirect target. Exchanges the code server-side and broadcasts connected, canceled or failed to the app tab.
+      responses:
+        "200": { description: Small HTML page that closes itself }
+  /api/imports:
+    post:
+      summary: Create a NEW Google spreadsheet from the selected source and write every row with valueInputOption RAW
+      description: >-
+        cleaned = header plus passing rows, the same dataset as the clean download (refused when that export is blocked or empty).
+        original = every record of the uploaded file as parsed, flagged rows included.
+        expectedRows must equal the data rows the user confirmed, or 409.
+        requestKey makes the call idempotent per browser session: a repeat after success returns the same spreadsheet,
+        and a repeat after a write failure retries the write into the already created spreadsheet. Never appends to or overwrites an existing spreadsheet.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, source, expectedRows, requestKey]
+              properties:
+                file: { type: string, format: binary }
+                source: { type: string, enum: [cleaned, original] }
+                expectedRows: { type: integer, minimum: 0 }
+                requestKey: { type: string, pattern: "^[\\w-]{8,64}$" }
+      responses:
+        "201":
+          description: All rows written
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [spreadsheetUrl, rows, source]
+                properties:
+                  spreadsheetUrl: { type: string }
+                  rows: { type: integer }
+                  source: { type: string, enum: [cleaned, original] }
+        "200": { description: Same requestKey already finished; returns the same spreadsheet }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/health:
     get:
       summary: Process liveness independent of Mongo
@@ -194,3 +260,6 @@ components:
             code: { type: string }
             message: { type: string }
             requestId: { type: string }
+            details:
+              type: object
+              description: Only on import errors, e.g. { spreadsheetCreated true } when a retry writes into the same spreadsheet.

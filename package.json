@@ -19,6 +19,7 @@
     "build": "tsc -p tsconfig.build.json && vite build --config frontend/vite.config.js --configLoader native",
     "start": "node --env-file-if-exists=.env dist/backend/src/main.js",
     "test:e2e": "node backend/scripts/run.mjs e2e",
+    "test:import": "node backend/scripts/run.mjs import",
     "smoke": "npm run test:e2e",
     "measure": "node backend/scripts/run.mjs measure",
     "compile:tests": "tsc -p tsconfig.tests.json",

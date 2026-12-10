@@ -11,34 +11,37 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { AppError, inspect, LIMITS } from "../core/src/index.js";
 import type { Repository } from "./repository.js";
+import { googleRoutes, type GoogleConfig } from "./google.js";
+import { appConfig } from "../../shared/app.config.js";
 
 type Log = (entry: object) => void;
 
 export function createApp(
   repo: Repository,
   log: Log = (entry) => console.log(JSON.stringify(entry)),
+  google: GoogleConfig | null = null,
 ) {
   const app = express();
   app.disable("x-powered-by");
   app.use(requestLogger(log));
 
-  app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
+  app.get(appConfig.apiRoutes.health, (_req, res) => res.json({ status: "ok" }));
 
-  app.get("/api/ready", async (_req, res) => {
+  app.get(appConfig.apiRoutes.ready, async (_req, res) => {
     await fromDb(() => repo.ready());
     res.json({ status: "ready" });
   });
 
-  app.get("/api/checks", async (req, res) => {
+  app.get(appConfig.apiRoutes.checks, async (req, res) => {
     const raw = req.query.limit;
     const isPositiveInt = typeof raw === "string" && /^\d+$/.test(raw) && Number(raw) >= 1;
     if (raw !== undefined && !isPositiveInt)
       throw new AppError(400, "LIMIT", "Use a positive integer limit.");
-    const limit = Math.min(Number(raw ?? 20), 50);
+    const limit = Math.min(Number(raw ?? appConfig.history.pageSize), appConfig.history.maximumPageSize);
     res.json({ runs: await fromDb(() => repo.history(limit)) });
   });
 
-  app.post("/api/checks", uploadOneFile, async (req, res) => {
+  app.post(appConfig.apiRoutes.checks, uploadOneFile, async (req, res) => {
     if (!req.file)
       throw new AppError(400, "FILE_REQUIRED", "Choose one CSV file in the file field.");
     const result = inspect(req.file.buffer);
@@ -52,6 +55,8 @@ export function createApp(
     );
     res.status(201).json({ ...result, ...summary });
   });
+
+  app.use("/api", googleRoutes(google, appConfig));
 
   app.use("/api", () => {
     throw new AppError(404, "NOT_FOUND", "API route not found.");
@@ -118,7 +123,7 @@ const uploadOneFile: express.RequestHandler = (req, res, next) =>
         new AppError(
           error.code === "LIMIT_FILE_SIZE" ? 413 : 400,
           error.code,
-          "Upload exactly one CSV file (up to 1 MiB), with no extra fields.",
+          appConfig.messages.uploadSize(LIMITS.bytes / 1_048_576),
         ),
       );
     next(
@@ -142,6 +147,6 @@ function errorHandler(
       ? err
       : new AppError(500, "INTERNAL", "An unexpected error occurred.");
   res.status(safe.status).json({
-    error: { code: safe.code, message: safe.message, requestId: res.locals.requestId },
+    error: { code: safe.code, message: safe.message, requestId: res.locals.requestId, details: safe.details },
   });
 }

@@ -104,8 +104,9 @@ try {
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Run check" })).toBeFocused();
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("radio", { name: /Cleaned CSV/ })).toBeChecked();
   await expect(
-    page.getByRole("button", { name: "Download 97 passing records" }),
+    page.getByRole("button", { name: "Download selected CSV" }),
   ).toBeEnabled();
   expect(posts).toBe(1);
   await expect(page.locator(".counts")).toHaveText("100Total97Passed3Rejected");
@@ -126,21 +127,22 @@ try {
   await page.locator("#filter").selectOption("DUPLICATE_EMAIL");
   await expect(page.locator(".results tbody tr")).toHaveCount(1);
   const downloadEvent = page.waitForEvent("download");
-  await page
-    .getByRole("button", { name: "Download 97 passing records" })
-    .click();
+  await page.getByRole("button", { name: "Download selected CSV" }).click();
   const dl = await downloadEvent;
   const downloadPath = path.resolve("evidence/passing.csv");
   await dl.saveAs(downloadPath);
   const actual = parse(readFileSync(downloadPath));
   const source = parse(readFileSync("backend/fixtures/demo.csv"));
   expect(actual).toEqual(source.slice(0, 98));
-  await page
-    .getByRole("button", { name: "Download 97 passing records" })
-    .hover();
-  await expect(
-    page.getByRole("button", { name: "Download 97 passing records" }),
-  ).not.toHaveCSS("background-color", "rgb(233, 238, 228)");
+  await page.getByRole("button", { name: "Download selected CSV" }).hover();
+  expect(
+    await page
+      .getByRole("button", { name: "Download selected CSV" })
+      .evaluate((b) => {
+        const style = getComputedStyle(b);
+        return style.color !== style.backgroundColor;
+      }),
+  ).toBe(true);
   // Screenshots contain only synthetic summary/error messages, never uploaded cell contents.
   await page.screenshot({ path: "evidence/desktop.png", fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -153,9 +155,7 @@ try {
   await page.screenshot({ path: "evidence/mobile.png", fullPage: true });
   await page.reload();
   await expect(page.locator(".history tbody tr")).toHaveCount(1);
-  await expect(page.getByRole("button", { name: /Download 97/ })).toHaveCount(
-    0,
-  );
+  await expect(page.locator(".import-step")).toHaveCount(0);
   expect(await page.evaluate(() => ({ ...localStorage }))).toEqual({});
   const doc = await repo.collection().findOne();
   expect(Object.keys(doc!).sort()).toEqual([
@@ -184,8 +184,9 @@ try {
       exact: true,
     }),
   ).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Cleaned CSV/ })).toBeDisabled();
   await expect(
-    page.getByRole("button", { name: "Download 1 passing records" }),
+    page.getByRole("button", { name: "Download selected CSV" }),
   ).toBeDisabled();
   expect(
     await page.evaluate(
@@ -236,8 +237,9 @@ try {
     .setInputFiles({ name: "one.csv", mimeType: "text/csv", buffer: safeCSV });
   await page.getByRole("button", { name: "Run check" }).click();
   await expect(page.getByText("All records passed our checks.")).toBeVisible();
+  await expect(page.getByRole("radio", { name: /Cleaned CSV/ })).toBeChecked();
   await expect(
-    page.getByRole("button", { name: "Download 1 passing records" }),
+    page.getByRole("button", { name: "Download selected CSV" }),
   ).toBeEnabled();
   await page.unroute("**/api/checks");
   await page.locator("#file").setInputFiles({
@@ -252,7 +254,7 @@ try {
     ),
   ).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Download 0 passing records" }),
+    page.getByRole("button", { name: "Download selected CSV" }),
   ).toBeDisabled();
   const beforeOversize = posts;
   await page.locator("#file").setInputFiles({
@@ -302,9 +304,8 @@ try {
     .poll(async () => (await fetch(url + "/api/ready")).status)
     .toBe(200);
   await page.getByRole("button", { name: "Run check" }).click();
-  await expect(
-    page.getByRole("button", { name: "Download 97 passing records" }),
-  ).toBeEnabled();
+  await expect(page.getByRole("radio", { name: /Cleaned CSV/ })).toBeChecked();
+  await expect(page.locator(".counts")).toHaveText("100Total97Passed3Rejected");
   expect(errors).toEqual([]);
   for (const cells of source.slice(1))
     for (const cell of cells)

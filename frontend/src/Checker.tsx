@@ -10,13 +10,16 @@ import {
   type DataColumn,
   type SortState,
 } from "./components/arc/sortable-data-table/sortable-data-table.js";
-// Import export.js directly (not index.js) so the CSV parser is not bundled into the browser.
-import { exportCSV } from "../../backend/core/src/export.js";
 import type { Result, Summary } from "../../backend/core/src/index.js";
-import { download, downloadDemo } from "./download.js";
+import { downloadDemo } from "./download.js";
+import ImportPanel, { PENDING_CONSENT, type Run } from "./ImportPanel.js";
+import { ApiError } from "./api/client.js";
+import { createCheck } from "./features/checks/api.js";
+import { useCheckHistory } from "./features/checks/useCheckHistory.js";
+import { appConfig } from "../../shared/app.config.js";
 
-const MAX_BYTES = 1048576; // same as LIMITS.bytes in backend/core
-const PAGE_SIZE = 20;
+const MAX_BYTES = appConfig.csv.maxFileBytes;
+const PAGE_SIZE = appConfig.history.pageSize;
 
 type IssueRow = { id: string; record: number; field: string; message: string };
 
@@ -25,13 +28,6 @@ const issueColumns: DataColumn<IssueRow>[] = [
   { key: "field", label: "Field", width: 120 },
   { key: "message", label: "What to correct", sortable: false },
 ];
-
-/** fetch() result -> JSON body, or throw with the API's error message. */
-async function json(response: Response) {
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error?.message ?? "Request failed.");
-  return body;
-}
 
 /** One row per issue (a record can have several), filtered by code and sorted. */
 function toIssueRows(result: Result | null, filter: string, sort: SortState): IssueRow[] {
@@ -71,10 +67,11 @@ function outcomeText(busy: boolean, error: string, result: Result | null) {
 export default function Checker() {
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  // The uploaded bytes plus their outcome, kept in memory only for the final import/download step.
+  const [run, setRun] = useState<Run | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [runs, setRuns] = useState<Summary[]>([]);
-  const [historyError, setHistoryError] = useState("");
+  const { runs, error: historyError, refresh: loadHistory } = useCheckHistory();
   const [filter, setFilter] = useState("");
   const [page, setPage] = useState(0);
   const [pickerExpanded, setPickerExpanded] = useState(true);
@@ -95,17 +92,12 @@ export default function Checker() {
     }
   }, [result]);
 
-  async function loadHistory() {
-    try {
-      const body = await json(await fetch("/api/checks"));
-      setRuns(body.runs);
-      setHistoryError("");
-    } catch {
-      setHistoryError("History is unavailable. You can still choose a file and try a check.");
-    }
-  }
   useEffect(() => {
-    void loadHistory();
+    // Only a flag survives a reload, never the upload: ask for it again.
+    if (sessionStorage.getItem(PENDING_CONSENT)) {
+      sessionStorage.removeItem(PENDING_CONSENT);
+      setError("The page reloaded during Google sign-in, so the upload is no longer available. Re-upload the file and run the check again.");
+    }
   }, []);
 
   function chooseFile(next: File | null) {
@@ -113,7 +105,10 @@ export default function Checker() {
     setPickerExpanded(true);
     setFile(next);
     setResult(null);
-    setError(next && next.size > MAX_BYTES ? "File exceeds 1 MiB. Choose a smaller CSV." : "");
+    const oversize = !!next && next.size > MAX_BYTES;
+    setError(oversize ? appConfig.messages.fileSize(MAX_BYTES / 1_048_576) : "");
+    // Too large to check: only the unchanged original can be downloaded.
+    setRun(oversize ? { version: fileVersion.current, name: next.name, original: next, failure: "The file exceeds 1 MiB." } : null);
     setFilter("");
     setPage(0);
   }
@@ -125,13 +120,16 @@ export default function Checker() {
     setBusy(true);
     setError("");
     setResult(null);
+    setRun(null);
     const requestVersion = fileVersion.current;
-    const form = new FormData();
-    form.append("file", file);
+    let original: Blob | undefined;
     try {
-      const report = await json(await fetch("/api/checks", { method: "POST", body: form }));
+      // Snapshot the exact bytes: the check, the original download and the import all use these.
+      original = new Blob([await file.arrayBuffer()], { type: file.type || "text/csv" });
+      const report = await createCheck(original, file.name);
       if (requestVersion === fileVersion.current) {
         setResult(report);
+        setRun({ version: requestVersion, name: file.name, original, result: report });
         setPage(0);
       }
       void loadHistory();
@@ -140,7 +138,11 @@ export default function Checker() {
       // TypeError = network failure: the server may or may not have saved the run.
       if (e instanceof TypeError)
         setError("Connection failed. The outcome is unknown; check history before deliberately retrying.");
+      else if (!original) setError("The file could not be read. Choose it again.");
       else setError(e instanceof Error ? e.message : "Check failed.");
+      // The file itself was rejected (unreadable, wrong template, over a limit): offer the original only.
+      if (original && e instanceof ApiError && (e.status === 413 || e.status === 422))
+        setRun({ version: requestVersion, name: file.name, original, failure: e.message });
     } finally {
       pending.current = false;
       setBusy(false);
@@ -150,7 +152,7 @@ export default function Checker() {
   const issueRows = toIssueRows(result, filter, sort);
 
   return (
-    <main className="checker page-container" id="main-content">
+    <main className="checker page-container min-w-0 pt-10 pb-16 max-[800px]:pt-8 max-[800px]:pb-12" id="main-content">
       <section className="checker-heading">
         <a href="/" className="back-link">
           About CSV Preflight
@@ -158,8 +160,8 @@ export default function Checker() {
         <h1>Check your CSV</h1>
         <p>Know what needs attention before your next import.</p>
       </section>
-      <div className="workspace">
-        <section className="upload" aria-labelledby="check-title">
+      <div className="workspace grid grid-cols-[320px_minmax(0,1fr)] items-start gap-6 max-[1100px]:grid-cols-[280px_minmax(0,1fr)] max-[800px]:grid-cols-1">
+        <section className="upload min-w-0 rounded-app-data border border-app-border bg-app-surface p-6 max-[1100px]:p-5 max-[520px]:rounded-app-data-compact max-[520px]:p-5" aria-labelledby="check-title">
           <div className="section-icon">
             <FileCheck2 aria-hidden="true" size={20} />
             <h2 id="check-title">Choose a file</h2>
@@ -171,7 +173,7 @@ export default function Checker() {
           >
             <summary>{file ? `Change file: ${file.name}` : "CSV template and file"}</summary>
             <div className="file-control-body">
-              <p>UTF-8 CSV, up to 1 MiB and 5,000 records.</p>
+              <p>{appConfig.messages.clientFileSize(MAX_BYTES / 1_048_576, appConfig.csv.maxDataRecords)}</p>
               <div className="template">
                 <span>Expected columns, in any order</span>
                 <code>name,email,department</code>
@@ -188,7 +190,7 @@ export default function Checker() {
                   ref={input}
                   id="file"
                   type="file"
-                  accept=".csv,text/csv"
+                accept={[...appConfig.csv.acceptedFileTypes].join(",")}
                   onChange={(e) => chooseFile(e.target.files?.[0] ?? null)}
                 />
                 {file && (
@@ -226,7 +228,7 @@ export default function Checker() {
           <p className="privacy">This local server checks rows in memory. History saves counts only.</p>
         </section>
 
-        <section className="results" aria-labelledby="result-title" aria-busy={busy}>
+        <section className="results min-w-0 rounded-app-data border border-app-border bg-app-surface p-8 max-[1100px]:p-6 max-[800px]:p-6 max-[520px]:rounded-app-data-compact max-[520px]:p-5" aria-labelledby="result-title" aria-busy={busy}>
           <h2 id="result-title" ref={resultHeading} tabIndex={-1}>
             Check results
           </h2>
@@ -239,9 +241,11 @@ export default function Checker() {
             {outcomeText(busy, error, result)}
           </div>
           {!result && !busy && !error && <EmptyState />}
+          {run && !result && <ImportPanel key={run.version} run={run} />}
           {result && (
             <>
               <ResultSummary result={result} />
+              {run?.result === result && <ImportPanel key={run.version} run={run} />}
               {result.rejected.length > 0 && (
                 <>
                   <div className="table-tools">
@@ -326,17 +330,10 @@ function ResultSummary({ result }: { result: Result }) {
       </div>
       <p>{advice}</p>
       <p className="muted">Passing these checks does not guarantee an importer will accept your file.</p>
-      <Button
-        variant="primary"
-        disabled={!result.exportStatus.allowed}
-        onClick={() => download(exportCSV(result), "preflight-passing.csv")}
-      >
-        Download {passed} passing records
-      </Button>
       {reasons.length > 0 && (
         <div className="error">
           <strong>Export blocked: possible spreadsheet formulas</strong>
-          <p>Validation counts are unchanged. Values have not been rewritten.</p>
+          <p>Validation counts are unchanged. Values have not been rewritten. The cleaned CSV is unavailable.</p>
           <ul>
             {reasons.slice(0, 20).map((r) => (
               <li key={r.record + r.field}>
@@ -402,8 +399,8 @@ function IssueList(props: {
 
 function RecentChecks({ runs, error, onRefresh }: { runs: Summary[]; error: string; onRefresh: () => void }) {
   return (
-    <section className="history" aria-labelledby="history-title">
-      <div className="history-title">
+    <section className="history pt-12" aria-labelledby="history-title">
+      <div className="history-title mb-6 flex items-center justify-between gap-6">
         <div>
           <h2 id="history-title">Recent checks</h2>
           <p>Latest 20 summaries. Original rows and downloads are never restored.</p>

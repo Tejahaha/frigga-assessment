@@ -20,6 +20,7 @@
   },
   "include": [
     "frontend",
-    "backend"
+    "backend",
+    "shared"
   ]
 }

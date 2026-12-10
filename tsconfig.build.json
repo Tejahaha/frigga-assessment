@@ -8,6 +8,7 @@
   },
   "include": [
     "backend/src",
-    "backend/core/src"
+    "backend/core/src",
+    "shared"
   ]
 }

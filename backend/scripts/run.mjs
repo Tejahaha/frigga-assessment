@@ -24,8 +24,10 @@ const tasks = {
     "--test",
     ".runtime/compiled/backend/tests/integration.test.js",
     ".runtime/compiled/backend/tests/startup.test.js",
+    ".runtime/compiled/backend/tests/import.test.js",
   ],
   e2e: [".runtime/compiled/backend/scripts/e2e.js"],
+  import: [".runtime/compiled/backend/scripts/import-e2e.js"],
   measure: [".runtime/compiled/backend/scripts/measure.js"],
   fixtures: [".runtime/compiled/backend/scripts/fixtures.js"],
 };

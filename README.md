@@ -42,6 +42,50 @@ Defaults work without an environment file. Copy `.env.example` to `.env` to over
 | `MONGO_URI` | `mongodb://127.0.0.1:27017` | Project-owned MongoDB connection |
 | `MONGO_DB` | `csv_preflight` | Must be `csv_preflight` or a suffixed name |
 
+| `GOOGLE_CLIENT_ID` | unset | Optional. Enables Google Sheets import with `GOOGLE_CLIENT_SECRET` |
+| `GOOGLE_CLIENT_SECRET` | unset | Optional. Server-side only; never sent to the browser |
+| `GOOGLE_REDIRECT_URI` | `http://127.0.0.1:<PORT>/api/google/callback` | Must match the OAuth client exactly |
+
+## Quick change guide
+
+| I want to change X | Edit Y |
+| --- | --- |
+| Brand colors, typography, radii, shadows or Tailwind theme aliases | `frontend/src/styles/theme.css` |
+| Shared Tailwind utilities and page gutters | `frontend/src/styles/app.css` |
+| Landing headline, calls to action and workflow copy | `frontend/src/Landing.tsx` |
+| Workflow illustration | `frontend/public/workflow-illustration.png` |
+| Shared header, navigation and reveal footer | `frontend/src/main.tsx` |
+| CSV picker, validation results and history composition | `frontend/src/Checker.tsx` |
+| CSV row and export rules | `backend/core/src/index.ts` and `backend/core/src/export.ts` |
+| CSV limits, required columns, routes and shared messages | `shared/app.config.ts` |
+| Server environment variables and startup validation | `backend/src/lib/env.ts` |
+| Fine-grained table, record-card and animation styles | `frontend/src/ui.css` and the relevant component stylesheet |
+
+### Import or download (final step)
+
+After a check, the results page shows one source selector and one set of actions:
+
+- **Cleaned CSV (recommended)** is selected after every new upload, e.g. "97 passing rows · 3 excluded." It is the same header and passing rows, in the same order, as the clean download. If no rows passed, or the formula guard blocks the export, Cleaned is unavailable, nothing is preselected, and the page asks you to choose Original yourself. It never switches source on its own.
+- **Original CSV** is only used when you select it: "Includes all 100 rows, including 3 flagged rows." Its download is the exact uploaded bytes. If any cell could run as a spreadsheet formula, or the file could not be checked, the download first warns that it is not sanitized and should be imported as text.
+- **Import to Google Sheets** confirms the source, exact row count and that it creates a NEW spreadsheet in your Drive; for Original it also shows the flagged-row warning. It never appends to or overwrites an existing spreadsheet. Values are written with `valueInputOption=RAW`, so `00123` and `=1+1` stay text. A Sheet keeps parsed cell values, not CSV quoting or line endings. "Open Google Sheet" appears only after every row was acknowledged as written.
+- **Download selected CSV** works without Google. Excel users: download the selected CSV, then in Excel use **Data → From Text/CSV**.
+
+If the file could not be read or exceeds a limit, direct import is unavailable and only the unchanged original can be downloaded, with a warning.
+
+### Google OAuth setup (optional)
+
+Without these variables the import button is disabled with an explanation and downloads keep working.
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create or pick a project and enable the **Google Sheets API**.
+2. Configure the OAuth consent screen. Add only the `https://www.googleapis.com/auth/drive.file` scope (the app can see only files it creates). While the app is in Testing, add your Google account as a test user.
+3. Create an **OAuth client ID** of type **Web application**. Add the authorized redirect URI `http://127.0.0.1:3000/api/google/callback` (change the port if you changed `PORT`; set `GOOGLE_REDIRECT_URI` if you use a different one).
+4. Copy `.env.example` to `.env` and fill in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. `.env` is ignored by Git; do not commit it or paste secrets into issues or logs.
+5. Restart `npm start`, run a check, and choose **Import to Google Sheets**. Allow pop-ups for `127.0.0.1`: consent opens in a pop-up so the checked file stays in your tab.
+
+How tokens and uploads are handled: the code exchange and all Google API calls happen on the server. The access token stays in server memory, keyed by an httpOnly `SameSite=Lax` cookie; it is never sent to the browser, written to MongoDB, or logged, and it is forgotten when the server restarts. No refresh token is requested. The uploaded bytes stay in the browser tab for the active run and are re-sent with the import request; the server rebuilds the dataset with the same parser and refuses if the row count differs from what you confirmed. If the page reloads during sign-in, the upload is gone and the page asks you to upload it again. Each confirmed import has a key: repeat clicks cannot create a second spreadsheet, and if the spreadsheet was created but the write failed, **Retry import** writes into that same spreadsheet.
+
+`npm run test:import` verifies this path in a real browser against the built app, real MongoDB, and a local stub that plays Google (consent, token, Sheets API). It does not call Google; verify a live import yourself after setting up credentials.
+
 For optional Vite development, keep the API running and use:
 
 ```sh
@@ -99,6 +143,7 @@ npm run test:unit
 npm run test:integration
 npm run build
 npm run test:e2e
+npm run test:import
 npm run test:ui
 npm run test:hero
 npm run test:ghost
@@ -122,6 +167,9 @@ See [the OpenAPI contract](backend/openapi.yaml) for request and response schema
 | `GET /api/checks?limit=20` | Newest summaries first; hard cap of 50 |
 | `GET /api/health` | Process liveness |
 | `GET /api/ready` | Mongo connectivity; 503 when unavailable |
+| `GET /api/google/status` | Whether import is configured and this session is connected |
+| `GET /api/google/start`, `/api/google/callback` | OAuth pop-up flow, `drive.file` scope |
+| `POST /api/imports` | Create a new spreadsheet from `cleaned` or `original` and write all rows (RAW) |
 
 File selection sends nothing. Submit uploads to Express, which decodes strict UTF-8, parses logical CSV records, applies pure rules, saves a summary, and returns session-only rows. React renders values as text and serializes passing rows into an in-memory download. The built frontend and API share one origin. API 404s remain JSON; responses use `Cache-Control: no-store`.
 
