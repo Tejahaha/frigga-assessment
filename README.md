@@ -108,7 +108,10 @@ backend/
   tests/            Unit, startup, HTTP and real Mongo integration tests
   scripts/          Test runners, local Mongo, browser checks and measurements
   openapi.yaml      API contract
+shared/
+  app.config.ts     Non-secret limits, columns and routes used by frontend and backend
 .github/workflows/  CI verification
+AGENTS.md           Contributor and coding-agent guide
 ```
 
 The frontend imports shared types and the browser-safe CSV serializer from `backend/core`. It does not import the Mongo repository or receive database credentials.
