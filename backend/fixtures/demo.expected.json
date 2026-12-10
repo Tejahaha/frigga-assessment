@@ -1,0 +1,25 @@
+{
+  "counts": {
+    "total": 100,
+    "passed": 97,
+    "rejected": 3
+  },
+  "errors": [
+    {
+      "record": 99,
+      "field": "name",
+      "code": "REQUIRED"
+    },
+    {
+      "record": 100,
+      "field": "email",
+      "code": "EMAIL_FORMAT"
+    },
+    {
+      "record": 101,
+      "field": "email",
+      "code": "DUPLICATE_EMAIL",
+      "originalRecord": 2
+    }
+  ]
+}

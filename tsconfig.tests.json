@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": ".runtime/compiled",
+    "rootDir": "."
+  },
+  "include": [
+    "backend/src",
+    "backend/core/src",
+    "backend/scripts",
+    "backend/tests"
+  ]
+}

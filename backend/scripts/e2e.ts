@@ -1,0 +1,369 @@
+import { chromium, expect } from "@playwright/test";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { parse } from "csv-parse/sync";
+import { isolatedMongo, testDatabase } from "./mongo.js";
+import { Repository } from "../src/repository.js";
+mkdirSync("evidence", { recursive: true });
+const mongo = await isolatedMongo(),
+  name = testDatabase("csv_preflight_test_browser_" + Date.now()),
+  uri = mongo.getUri();
+const repo = new Repository(uri, name);
+await repo.initialize();
+let processHandle: ChildProcess | undefined;
+let transcript = "";
+const port = 3187,
+  url = `http://127.0.0.1:${port}`;
+async function start() {
+  processHandle = spawn(process.execPath, ["dist/backend/src/main.js"], {
+    cwd: process.cwd(),
+    env: { ...process.env, MONGO_URI: uri, MONGO_DB: name, PORT: String(port) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  processHandle.stdout?.on("data", (b) => {
+    transcript += b.toString();
+  });
+  processHandle.stderr?.on("data", (b) => {
+    transcript += b.toString();
+  });
+  for (let i = 0; i < 50; i++) {
+    try {
+      if ((await fetch(url + "/api/health")).ok) return;
+    } catch {
+      /* wait for startup */
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error("Built server did not start");
+}
+async function stop() {
+  if (processHandle && !processHandle.killed) {
+    const p = processHandle;
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          reject(
+            new Error("Owned API process did not terminate within 3 seconds"),
+          ),
+        3000,
+      );
+      p.once("exit", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      p.kill();
+    });
+    processHandle = undefined;
+  }
+}
+let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+let context:
+  Awaited<ReturnType<NonNullable<typeof browser>["newContext"]>> | undefined;
+let currentPage:
+  Awaited<ReturnType<NonNullable<typeof context>["newPage"]>> | undefined;
+let completed = false;
+try {
+  await start();
+  browser = await chromium.launch({ headless: true });
+  context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    acceptDownloads: true,
+  });
+  await context.tracing.start({ screenshots: true, snapshots: true });
+  const page = await context.newPage();
+  currentPage = page;
+  const errors: string[] = [];
+  page.on("pageerror", (e) => {
+    errors.push(e.message);
+    console.error("PAGE ERROR:", e.message);
+  });
+  await page.goto(url + "/check");
+  await expect(
+    page.getByRole("heading", { name: "Check your CSV", exact: true }),
+  ).toBeVisible();
+  const demoEvent = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Download fictional demo CSV" })
+    .click();
+  const demo = await demoEvent;
+  await demo.saveAs("evidence/demo-download.csv");
+  expect(readFileSync("evidence/demo-download.csv")).toEqual(
+    readFileSync("backend/fixtures/demo.csv"),
+  );
+  let posts = 0;
+  page.on("request", (r) => {
+    if (r.method() === "POST") posts++;
+  });
+  await page.locator("#file").focus();
+  await expect(page.locator("#file")).toBeFocused();
+  await page.locator("#file").setInputFiles("evidence/demo-download.csv");
+  await expect(page.getByRole("button", { name: "Run check" })).toBeEnabled();
+  expect(posts).toBe(0);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Run check" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Download 97 passing records" }),
+  ).toBeEnabled();
+  expect(posts).toBe(1);
+  await expect(page.locator(".counts")).toHaveText("100Total97Passed3Rejected");
+  const observed = await page.locator(".counts strong").allTextContents();
+  const counts = {
+    total: Number(observed[0]),
+    passed: Number(observed[1]),
+    rejected: Number(observed[2]),
+  };
+  const widths = [page.viewportSize()!.width];
+  await expect(page.locator(".results tbody tr")).toHaveCount(3);
+  await expect(page.locator(".results tbody")).toContainText(
+    "Already used by passing record 2.",
+  );
+  expect(
+    await page.locator(".results tbody tr td:first-child").allTextContents(),
+  ).toEqual(["99", "100", "101"]);
+  await page.locator("#filter").selectOption("DUPLICATE_EMAIL");
+  await expect(page.locator(".results tbody tr")).toHaveCount(1);
+  const downloadEvent = page.waitForEvent("download");
+  await page
+    .getByRole("button", { name: "Download 97 passing records" })
+    .click();
+  const dl = await downloadEvent;
+  const downloadPath = path.resolve("evidence/passing.csv");
+  await dl.saveAs(downloadPath);
+  const actual = parse(readFileSync(downloadPath));
+  const source = parse(readFileSync("backend/fixtures/demo.csv"));
+  expect(actual).toEqual(source.slice(0, 98));
+  await page
+    .getByRole("button", { name: "Download 97 passing records" })
+    .hover();
+  await expect(
+    page.getByRole("button", { name: "Download 97 passing records" }),
+  ).not.toHaveCSS("background-color", "rgb(233, 238, 228)");
+  // Screenshots contain only synthetic summary/error messages, never uploaded cell contents.
+  await page.screenshot({ path: "evidence/desktop.png", fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  widths.push(page.viewportSize()!.width);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await page.screenshot({ path: "evidence/mobile.png", fullPage: true });
+  await page.reload();
+  await expect(page.locator(".history tbody tr")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /Download 97/ })).toHaveCount(
+    0,
+  );
+  expect(await page.evaluate(() => ({ ...localStorage }))).toEqual({});
+  const doc = await repo.collection().findOne();
+  expect(Object.keys(doc!).sort()).toEqual([
+    "_id",
+    "counts",
+    "createdAt",
+    "errorCounts",
+    "templateVersion",
+  ]);
+  await stop();
+  await start();
+  await page.reload();
+  await expect(page.locator(".history tbody tr")).toHaveCount(1);
+  await page.locator("#file").setInputFiles("backend/fixtures/malformed.csv");
+  await page.getByRole("button", { name: "Run check" }).click();
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "CSV quotes or record structure could not be read." }),
+  ).toBeVisible();
+  expect(await repo.collection().countDocuments()).toBe(1);
+  await page.locator("#file").setInputFiles("backend/fixtures/export-blocked.csv");
+  await page.getByRole("button", { name: "Run check" }).click();
+  await expect(
+    page.getByText("Export blocked: possible spreadsheet formulas", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Download 1 passing records" }),
+  ).toBeDisabled();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  // Replacing the file while a delayed response is in flight cannot restore old rows.
+  await page.route("**/api/checks", async (route) => {
+    if (route.request().method() === "POST") {
+      const response = await route.fetch();
+      await new Promise((r) => setTimeout(r, 500));
+      await route.fulfill({ response });
+    } else await route.continue();
+  });
+  await page.locator("#file").setInputFiles("backend/fixtures/demo.csv");
+  await page.getByRole("button", { name: "Run check" }).click();
+  await page.locator("#file").setInputFiles("backend/fixtures/export-blocked.csv");
+  await expect(page.getByRole("button", { name: "Run check" })).toBeEnabled();
+  await expect(page.locator(".counts")).toHaveCount(0);
+  await page.unroute("**/api/checks");
+  // These are supplemental browser network faults; real DB failure is exercised below.
+  await page.route("**/api/checks", async (route) => {
+    if (route.request().method() === "GET")
+      await route.fulfill({
+        status: 503,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: {
+            code: "DB_UNAVAILABLE",
+            message: "Synthetic history outage",
+            requestId: "test",
+          },
+        }),
+      });
+    else await route.continue();
+  });
+  await page.getByRole("button", { name: "Refresh history" }).click();
+  await expect(
+    page.getByText(
+      "History is unavailable. You can still choose a file and try a check.",
+    ),
+  ).toBeVisible();
+  const safeCSV = Buffer.from(
+    "name,email,department\nFiction,fiction@example.test,Research\n",
+  );
+  await page
+    .locator("#file")
+    .setInputFiles({ name: "one.csv", mimeType: "text/csv", buffer: safeCSV });
+  await page.getByRole("button", { name: "Run check" }).click();
+  await expect(page.getByText("All records passed our checks.")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Download 1 passing records" }),
+  ).toBeEnabled();
+  await page.unroute("**/api/checks");
+  await page.locator("#file").setInputFiles({
+    name: "all-rejected.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from("name,email,department\n,bad,D\n"),
+  });
+  await page.getByRole("button", { name: "Run check" }).click();
+  await expect(
+    page.getByText(
+      "All records were rejected. Correct the source file and run a new check.",
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Download 0 passing records" }),
+  ).toBeDisabled();
+  const beforeOversize = posts;
+  await page.locator("#file").setInputFiles({
+    name: "oversize.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.alloc(1048577),
+  });
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: "File exceeds 1 MiB. Choose a smaller CSV." }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Run check" })).toBeDisabled();
+  expect(posts).toBe(beforeOversize);
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Run check" })).toBeDisabled();
+  await page.route("**/api/checks", async (route) => {
+    if (route.request().method() === "POST")
+      await route.abort("connectionfailed");
+    else await route.continue();
+  });
+  await page.locator("#file").setInputFiles("backend/fixtures/demo.csv");
+  await page.getByRole("button", { name: "Run check" }).click();
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({
+        hasText:
+          "Connection failed. The outcome is unknown; check history before deliberately retrying.",
+      }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Run check" })).toBeEnabled();
+  await page.unroute("**/api/checks");
+  await mongo.stop({ doCleanup: false });
+  expect((await fetch(url + "/api/ready")).status).toBe(503);
+  await page.locator("#file").setInputFiles("backend/fixtures/demo.csv");
+  await page.getByRole("button", { name: "Run check" }).click();
+  await expect(
+    page
+      .getByRole("alert")
+      .filter({ hasText: /Could not record or load runs/ }),
+  ).toBeVisible();
+  await expect(page.locator(".counts")).toHaveCount(0);
+  await mongo.start(true);
+  expect(mongo.getUri()).toBe(uri);
+  await expect
+    .poll(async () => (await fetch(url + "/api/ready")).status)
+    .toBe(200);
+  await page.getByRole("button", { name: "Run check" }).click();
+  await expect(
+    page.getByRole("button", { name: "Download 97 passing records" }),
+  ).toBeEnabled();
+  expect(errors).toEqual([]);
+  for (const cells of source.slice(1))
+    for (const cell of cells)
+      if (cell.trim() && cell.trim().length > 3)
+        expect(transcript).not.toContain(cell);
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
+  await context.tracing.stop({ path: "evidence/browser-trace.zip" });
+  completed = true;
+  writeFileSync(
+    "evidence/browser-results.json",
+    JSON.stringify(
+      {
+        builtApp: true,
+        mongo: name,
+        counts,
+        downloadRecords: actual.length - 1,
+        servedDemoByteIdentity: true,
+        serverLogsExcludeFixtureValues: true,
+        summaryKeys: Object.keys(doc!),
+        reload: true,
+        restart: true,
+        malformed: true,
+        exportBlocked: true,
+        staleResponse: true,
+        outage: true,
+        recovery: true,
+        allPass: true,
+        allRejected: true,
+        oversize: true,
+        remove: true,
+        networkError: true,
+        independentHistory: true,
+        keyboardFocusAndSubmit: true,
+        widths,
+        pageErrors: errors,
+      },
+      null,
+      2,
+    ),
+  );
+  console.log(
+    "PASS built app: demo 100/97/3; 97 unchanged download rows; fresh Mongo summary; reload/restart; bad CSV; export block; stale response; DB outage; desktop/mobile.",
+  );
+} finally {
+  if (!completed) {
+    await currentPage
+      ?.screenshot({ path: "evidence/browser-failure.png", fullPage: true })
+      .catch(() => {});
+    await context?.tracing
+      .stop({ path: "evidence/browser-failure.zip" })
+      .catch(() => {});
+  }
+  writeFileSync("evidence/built-server.log", transcript);
+  await browser?.close();
+  await stop();
+  await repo.client.close();
+  await mongo.stop();
+}

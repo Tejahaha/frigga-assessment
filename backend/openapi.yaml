@@ -1,0 +1,196 @@
+openapi: 3.1.0
+info:
+  title: CSV Preflight API
+  version: "1.0.0"
+  description: Private loopback instance. UTF-8 comma CSV with strict double-quote escaping and LF/CRLF. Every response uses Cache-Control no-store. Raw records exist only in the POST response and browser memory. Validation does not guarantee importability.
+servers:
+  - url: http://127.0.0.1:3000
+paths:
+  /api/checks:
+    post:
+      summary: Check one CSV and persist its summary before returning success
+      description: Exactly one file field, no other parts. At most 1048576 bytes inclusive, 5000 logical data records, 4096 Unicode code points per field. Headers are trimmed and must be exactly lowercase name, email, department, in any order. Recoverable wrong widths reject individual records. Missing or invalid headers, empty/header-only, broken quotes and invalid UTF-8 reject the whole file. No automatic retries.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Summary insert acknowledged, including readable files with zero passing records
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Result" }
+        "400": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+    get:
+      summary: Read summary history, never source cells or filenames
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, default: 20 }
+          description: Values above 50 are clamped to 50. Stable descending createdAt and id order.
+      responses:
+        "200":
+          description: Latest summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs:
+                    {
+                      type: array,
+                      maxItems: 50,
+                      items: { $ref: "#/components/schemas/Summary" },
+                    }
+        "400": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/health:
+    get:
+      summary: Process liveness independent of Mongo
+      responses:
+        "200": { description: Process is live }
+  /api/ready:
+    get:
+      summary: Short Mongo ping
+      responses:
+        "200": { description: Mongo reachable }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  responses:
+    Error:
+      description: 400 malformed multipart/query; 413 byte/record/field processing limit; 422 CSV/template; 503 persistence unavailable; 500 unexpected defect. No successful run for whole-file errors. No driver messages or uploaded cell values.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example:
+            {
+              error:
+                {
+                  code: INVALID_UTF8,
+                  message: Use a UTF-8 CSV file.,
+                  requestId: 6f1c3e8d-demo,
+                },
+            }
+  schemas:
+    Counts:
+      type: object
+      additionalProperties: false
+      required: [total, passed, rejected]
+      properties:
+        total: { type: integer, minimum: 0 }
+        passed: { type: integer, minimum: 0 }
+        rejected: { type: integer, minimum: 0 }
+    Summary:
+      type: object
+      required: [id, createdAt, templateVersion, counts, errorCounts]
+      properties:
+        id: { type: string }
+        createdAt: { type: string, format: date-time }
+        templateVersion: { type: string, const: "1" }
+        counts: { $ref: "#/components/schemas/Counts" }
+        errorCounts:
+          type: object
+          additionalProperties: { type: integer, minimum: 0 }
+          description: Number of records with each code, counted once per code per record
+      example:
+        {
+          id: 675000000000000000000001,
+          createdAt: "2026-12-09T12:00:00.000Z",
+          templateVersion: "1",
+          counts: { total: 100, passed: 97, rejected: 3 },
+          errorCounts: { REQUIRED: 1, EMAIL_FORMAT: 1, DUPLICATE_EMAIL: 1 },
+        }
+    Row:
+      type: object
+      required: [record, cells]
+      properties:
+        record:
+          {
+            type: integer,
+            minimum: 2,
+            description: Logical CSV record number; header is 1,
+          }
+        cells:
+          {
+            type: array,
+            items: { type: string },
+            description: Original untrimmed values in header order,
+          }
+    Issue:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string, enum: [name, email, department, record] }
+        code:
+          {
+            type: string,
+            enum: [REQUIRED, EMAIL_FORMAT, DUPLICATE_EMAIL, WRONG_COLUMN_COUNT],
+          }
+        message: { type: string }
+        originalRecord: { type: integer, minimum: 2 }
+    Result:
+      allOf:
+        - { $ref: "#/components/schemas/Summary" }
+        - type: object
+          required: [headers, passing, rejected, exportStatus]
+          properties:
+            headers:
+              {
+                type: array,
+                minItems: 3,
+                maxItems: 3,
+                items: { type: string, enum: [name, email, department] },
+              }
+            passing:
+              { type: array, items: { $ref: "#/components/schemas/Row" } }
+            rejected:
+              type: array
+              items:
+                allOf:
+                  - { $ref: "#/components/schemas/Row" }
+                  - type: object
+                    required: [issues]
+                    properties:
+                      issues:
+                        {
+                          type: array,
+                          items: { $ref: "#/components/schemas/Issue" },
+                        }
+            exportStatus:
+              type: object
+              required: [allowed, reasons]
+              properties:
+                allowed: { type: boolean }
+                reasons:
+                  type: array
+                  items:
+                    type: object
+                    required: [record, field, code]
+                    properties:
+                      record: { type: integer, minimum: 2 }
+                      field: { type: string, enum: [name, email, department] }
+                      code: { type: string, const: FORMULA_PREFIX }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            requestId: { type: string }

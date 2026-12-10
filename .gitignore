@@ -1,0 +1,48 @@
+# Publish only application code and essential tooling.
+/*
+!/frontend/
+!/backend/
+!/.github/
+!/.env.example
+!/.gitignore
+!/.npmrc
+!/package.json
+!/package-lock.json
+!/tsconfig.json
+!/tsconfig.build.json
+!/tsconfig.tests.json
+!/eslint.config.js
+!/README.md
+
+# Dependencies, output, caches, local databases and test artifacts.
+node_modules/
+dist/
+build/
+coverage/
+.cache/
+.runtime/
+evidence/
+test-results/
+playwright-report/
+*.tsbuildinfo
+*.log
+*.zip
+
+# Private configuration; retain only safe examples.
+.env*
+!.env.example
+*.pem
+*.key
+
+# Internal plans/reviews stay local; preserve setup and attribution notices.
+*.md
+!README.md
+!ATTRIBUTIONS.md
+
+# Editor and operating-system files.
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
