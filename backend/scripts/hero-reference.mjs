@@ -31,8 +31,7 @@ export async function measurePlainHero(browser, url, widths) {
           font: style.fontFamily,
           fontSize: style.fontSize,
           color: style.color,
-          secondary: getComputedStyle(el.querySelector(".hero-title-secondary"))
-            .color,
+          secondary: style.color,
           serifLoaded: [...document.fonts].some(
             (font) =>
               font.family.replaceAll('"', "") === "Instrument Serif" &&

@@ -1,0 +1,93 @@
+/* A-R1 Record desk. Arc semantic tokens; local composition only. Dark theme only.
+   The attribute selector must match foundation.css's dark block specificity so these tokens win. */
+:root,
+:root[data-theme="dark"] {
+  --font-geist: "Instrument Sans";
+  --font-inter: "Instrument Sans";
+  --font-display: "Instrument Sans", sans-serif;
+  --font-body: "Instrument Sans", sans-serif;
+  --font-editorial: "Instrument Serif", Georgia, serif;
+  --background: #181b20;
+  --surface: #20242a;
+  --surface-raised: #282e36;
+  --surface-muted: #2b313a;
+  --foreground: #f1f3f7;
+  --text-secondary: #bbc3ce;
+  --text-muted: #a2aebf;
+  --border: #414a57;
+  --border-subtle: #333b46;
+  --border-strong: #77869b;
+  --accent: #a6baff;
+  --accent-strong: #c4d1ff;
+  --accent-subtle: #293861;
+  --accent-foreground: #172443;
+  --success: #87d4ac;
+  --danger: #ffb29d;
+  --warning: #e6be78;
+  --inspection-shadow: none;
+  /* Resting and hover edge lights for the primary checker action. */
+  --shadow-primary-action: inset 0 1px 0 color-mix(in oklab, white 35%, transparent), 0 0 0 1px color-mix(in oklab, var(--accent) 55%, transparent);
+  --shadow-primary-action-hover: inset 0 1px 0 color-mix(in oklab, white 45%, transparent), 0 0 0 2px color-mix(in oklab, var(--accent) 65%, transparent), 0 8px 24px color-mix(in oklab, var(--accent) 16%, transparent);
+  /* Space left after page content so the fixed footer drawer can be revealed. */
+  --footer-reveal-height: 176px;
+  /* Radius used by the checker’s two main data panels. */
+  --radius-data-panel: 24px;
+  --radius-data-panel-compact: 20px;
+  /* Brand gradient: the GhostFibers glow (periwinkle) into its teal. Light stops, so dark text on it stays >7:1. */
+  --gradient-brand: linear-gradient(100deg, #a6baff 0%, #8fd3ff 50%, #6fd6c4 100%);
+  --gradient-brand-hover: linear-gradient(100deg, #b9c8ff 0%, #a6dcff 50%, #8ce0d1 100%);
+  --display-hero: clamp(38px, 5.2vw, 72px);
+  --display-section: clamp(28px, 3vw, 40px);
+  --focus-outline: var(--accent);
+  --control-height-md: 44px;
+  --control-height-lg: 48px;
+}
+
+/* Tailwind v4 utilities map to the app's purpose-named design variables. */
+@theme inline {
+  --color-app-primary: var(--color-primary);
+  --color-app-primary-strong: var(--color-primary-strong);
+  --color-app-primary-foreground: var(--color-primary-foreground);
+  --color-app-bg: var(--color-background);
+  --color-app-surface: var(--color-surface);
+  --color-app-surface-raised: var(--color-surface-raised);
+  --color-app-border: var(--color-border);
+  --color-app-text: var(--color-text);
+  --color-app-secondary: var(--color-text-secondary);
+  --color-app-muted: var(--color-text-muted);
+  --font-app-body: var(--font-family-body);
+  --font-app-display: var(--font-family-display);
+  --radius-app-control: var(--radius-control);
+  --radius-app-panel: var(--radius-panel);
+  --radius-app-data: var(--radius-data-panel);
+  --radius-app-data-compact: var(--radius-data-panel-compact);
+  --shadow-app-resting: var(--shadow-resting);
+}
+:root[data-accent="neutral"] {
+  --accent: var(--foreground);
+  --accent-strong: var(--text-secondary);
+  --accent-subtle: var(--surface-muted);
+  --accent-foreground: var(--surface);
+}
+
+/* Purpose-named aliases are the application-facing theme API. */
+:root,
+:root[data-theme="dark"] {
+  --color-primary: var(--accent);
+  --color-primary-strong: var(--accent-strong);
+  --color-primary-subtle: var(--accent-subtle);
+  --color-primary-foreground: var(--accent-foreground);
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-muted: var(--surface-muted);
+  --color-text: var(--foreground);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-border: var(--border);
+  --color-success: var(--success);
+  --color-danger: var(--danger);
+  --color-warning: var(--warning);
+  --font-family-body: var(--font-body);
+  --font-family-display: var(--font-display);
+}

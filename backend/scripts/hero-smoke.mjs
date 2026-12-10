@@ -174,9 +174,7 @@ try {
         font: style.fontFamily,
         fontSize: style.fontSize,
         color: style.color,
-        secondary: getComputedStyle(
-          el.querySelector(".scrambled-text-visual .hero-title-secondary"),
-        ).color,
+        secondary: style.color,
         overflow: document.documentElement.scrollWidth > innerWidth,
       };
     });
@@ -212,7 +210,7 @@ try {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(page.locator(".scrambled-text-glyph")).toHaveCount(0);
   await expect(page.locator(".scrambled-text-visual")).toHaveText(
-    "Check your CSVbefore import",
+    "Check your CSV before import",
   );
   let beforeMutations = await page.evaluate(() => window.__heroMutations);
   await page.locator(".scrambled-text").hover();

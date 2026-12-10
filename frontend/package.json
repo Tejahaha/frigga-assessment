@@ -6,8 +6,10 @@
   "dependencies": {
     "@fontsource/instrument-sans": "^5.3.1",
     "@fontsource/instrument-serif": "^5.3.1",
+    "@tailwindcss/vite": "^4.3.5",
     "gsap": "3.15.1",
     "lucide-react": "^1.89.0",
-    "motion": "^15.0.2"
+    "motion": "^15.0.2",
+    "tailwindcss": "^4.3.5"
   }
 }

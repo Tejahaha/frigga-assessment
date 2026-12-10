@@ -101,7 +101,7 @@ try {
     await page.locator("#file").setInputFiles("backend/fixtures/demo.csv");
     await page.getByRole("button", { name: "Run check", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Download 97 passing records" }),
+      page.getByRole("button", { name: "Download selected CSV" }),
     ).toBeEnabled();
     await expect(page.locator(".results tbody")).toContainText(
       "Already used by passing record 2.",
@@ -166,7 +166,7 @@ try {
     });
   }
   await page.goto(url);
-  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.screenshot({
     path: `${out}/landing-390-dark.png`,
     fullPage: true,
@@ -219,7 +219,9 @@ try {
   // Landing links and demo are real, not inert preview controls.
   await page.goto(url);
   const demoEvent = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Get demo CSV", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Download 100-row demo CSV", exact: true })
+    .click();
   await (await demoEvent).saveAs(out + "/served-demo.csv");
   expect(readFileSync(out + "/served-demo.csv")).toEqual(
     readFileSync("backend/fixtures/demo.csv"),
@@ -259,7 +261,7 @@ try {
     await page.locator(".record-scene").ariaSnapshot(),
   );
   const contrast = [];
-  for (const theme of ["light", "dark"])
+  for (const theme of ["dark"])
     for (const accent of ["neutral", "blue"]) {
       await page.evaluate(
         ({ theme, accent }) => {
@@ -361,8 +363,23 @@ try {
     .toBe(200);
   await page.getByRole("button", { name: "Run check", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Download 97 passing records" }),
+    page.getByRole("button", { name: "Download selected CSV" }),
   ).toBeEnabled();
+  await page.goto(url);
+  const footer = page.locator(".site-footer");
+  const coveredBeforeScroll = await footer.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(innerWidth / 2, rect.top + rect.height / 2);
+    return !hit?.closest(".site-footer");
+  });
+  expect(coveredBeforeScroll).toBe(true);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect.poll(() => footer.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    const hit = document.elementFromPoint(innerWidth / 2, rect.top + rect.height / 2);
+    return hit?.closest(".site-footer") === element;
+  })).toBe(true);
+  expect(await footer.getByText("CSV Preflight").isVisible()).toBe(true);
   expect(errors).toEqual([]);
   writeFileSync(
     `${out}/browser-observations.json`,
@@ -373,6 +390,7 @@ try {
         exactFixtureIssueCopy: true,
         reducedMotion: true,
         isolatedDBOutageAndRecovery: true,
+        footerDrawerRevealed: true,
       },
       null,
       2,

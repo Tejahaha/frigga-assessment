@@ -120,12 +120,12 @@ try {
       .toBe(false);
     return page.evaluate(() => window.__ghost.sample);
   };
-  results.lightPixels = await sample();
-  expect(results.lightPixels.colored).toBeGreaterThan(100);
-  expect(results.lightPixels.alphaMax).toBeGreaterThan(0);
-  expect(results.lightPixels.error).toBe(0);
+  results.darkFirstPixels = await sample();
+  expect(results.darkFirstPixels.colored).toBeGreaterThan(100);
+  expect(results.darkFirstPixels.alphaMax).toBeGreaterThan(0);
+  expect(results.darkFirstPixels.error).toBe(0);
   const nextSample = await sample();
-  expect(nextSample.checksum).not.toBe(results.lightPixels.checksum);
+  expect(nextSample.checksum).not.toBe(results.darkFirstPixels.checksum);
   results.actualAnimation = true;
   // Freeze time for responsive visual comparisons; motion itself is proved above
   // and resumed below. This also avoids racing moving pixels between screenshots.
@@ -176,19 +176,21 @@ try {
     await expect(page.locator(".decision-title")).toHaveText("Enter name.");
     await page.getByRole("button", { name: "Passing", exact: true }).click();
     await page.screenshot({
-      path: `${out}/landing-${before.viewport}-light.png`,
+      path: `${out}/landing-${before.viewport}-dark.png`,
       fullPage: true,
     });
     results.widths.push({ viewport: before.viewport, ...geometry });
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  // Dark theme only: no toggle, and the page loads dark.
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("button", { name: /Switch to (dark|light) theme/ })).toHaveCount(0);
   results.darkPixels = await sample();
   expect(results.darkPixels.colored).toBeGreaterThan(100);
   expect(results.darkPixels.error).toBe(0);
   await page.screenshot({
-    path: `${out}/landing-1440-dark.png`,
+    path: `${out}/landing-1440-dark-after-samples.png`,
     fullPage: true,
   });
   // Offscreen animation must stop without removing the canvas or losing layout.
@@ -294,7 +296,7 @@ try {
   expect(results.errors).toEqual([]);
   writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 2));
   console.log(
-    "PASS GhostFibers actual WebGL pixels, light/dark, viewport-wide hero at six widths, centered content, interactions, offscreen/reduced pause, context recovery and no-WebGL fallback",
+    "PASS GhostFibers actual WebGL pixels, dark only, viewport-wide hero at six widths, centered content, interactions, offscreen/reduced pause, context recovery and no-WebGL fallback",
   );
 } catch (error) {
   if (page)
