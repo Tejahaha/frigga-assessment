@@ -104,6 +104,20 @@ test("real Mongo + HTTP contract, summary privacy and outage", async () => {
       ).status,
       400,
     );
+    // Rechecks with column settings are previews: same rules, nothing saved.
+    const demoBytes = readFileSync("backend/fixtures/demo.csv");
+    const preview = (overrides: string) =>
+      request(app).post("/api/checks/preview").field("overrides", overrides).attach("file", demoBytes, "synthetic.csv");
+    const strict = await preview('[{"position":3,"unique":true}]');
+    assert.equal(strict.status, 200, JSON.stringify(strict.body));
+    contract("CheckResult", strict.body);
+    assert.deepEqual(strict.body.counts, { total: 100, passed: 20, rejected: 80 });
+    for (const bad of ["nope", "{}", '[{"position":0}]', '[{"position":99}]', '[{"position":1,"type":"zip"}]']) {
+      const refused = await preview(bad);
+      assert.equal(refused.status, 400, bad);
+      assert.equal(refused.body.error.code, "OVERRIDES");
+    }
+    assert.equal(await repo.collection().countDocuments(), 1);
     const allRejected = await upload(
       Buffer.from("name,email,department\n,bad,D\n"),
     );
@@ -114,8 +128,7 @@ test("real Mongo + HTTP contract, summary privacy and outage", async () => {
       .findOne({ _id: new ObjectId(allRejected.body.id) });
     assert.deepEqual(rejectedDoc?.counts, { total: 1, passed: 0, rejected: 1 });
     assert.deepEqual(rejectedDoc?.errorCounts, {
-      REQUIRED: 1,
-      EMAIL_FORMAT: 1,
+      TYPE_CONFLICT: 1,
     });
     assert.deepEqual(
       Object.keys(rejectedDoc!).sort(),

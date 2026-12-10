@@ -11,7 +11,7 @@ import { SCOPE, type GoogleConfig } from "../src/google.js";
 import { contract } from "./contract.js";
 
 const demo = readFileSync("backend/fixtures/demo.csv");
-const demoRecords: string[][] = parse(demo);
+const demoRecords: string[][] = parse(demo, { relax_column_count: true });
 // Never connected: import routes do not touch Mongo.
 const repo = new Repository("mongodb://127.0.0.1:1", "csv_preflight_test_import");
 
@@ -148,6 +148,24 @@ test("cleaned import writes number-like cells as raw strings", async () => {
   ]);
 });
 
+test("column settings travel with the import and are bound to its key", async () => {
+  const { calls, config } = stubGoogle();
+  const agent = request.agent(createApp(repo, () => {}, config));
+  await (await connect(agent)).callback("code=c1");
+  const file = Buffer.from("id,email\n1,a@b.test\n2,a@b.test\n");
+  const send = (rows: number, key: string, overrides?: string) => {
+    const r = importRequest(agent, file, "cleaned", rows, key);
+    return overrides ? r.field("overrides", overrides) : r;
+  };
+  const unique = '[{"position":2,"unique":true}]';
+  assert.equal((await send(1, "key-unique-001", unique)).status, 201);
+  assert.equal(JSON.parse(writes(calls)[0].body).values.length, 2);
+  // Without the setting the same file yields two rows, so the confirmed count no longer matches.
+  assert.equal((await send(1, "key-unique-002")).body.error.code, "ROWS_CHANGED");
+  // Same key, other settings but the same row count: refused rather than reported as done.
+  assert.equal((await send(1, "key-unique-001", '[{"position":1,"unique":true},{"position":2,"unique":true}]')).body.error.code, "IMPORT_KEY_REUSED");
+});
+
 test("imports: exact rows, RAW values, no partial success, no duplicate spreadsheets", async () => {
   const { calls, plan, config } = stubGoogle();
   const logs: object[] = [];
@@ -162,7 +180,7 @@ test("imports: exact rows, RAW values, no partial success, no duplicate spreadsh
   assert.deepEqual(cleaned.body, { spreadsheetUrl: "https://docs.google.com/spreadsheets/d/sheet1/edit", rows: 97, source: "cleaned" });
   assert.equal(creates(calls).length, 1);
   const create = JSON.parse(creates(calls)[0].body);
-  assert.deepEqual(create.sheets[0].properties.gridProperties, { rowCount: 98, columnCount: 3 });
+  assert.deepEqual(create.sheets[0].properties.gridProperties, { rowCount: 98, columnCount: 6 });
   assert.equal(writes(calls).length, 1);
   const [write] = writes(calls);
   assert.match(write.url, /\/v4\/spreadsheets\/sheet1\/values\/Data!A1\?valueInputOption=RAW$/);
@@ -179,9 +197,9 @@ test("imports: exact rows, RAW values, no partial success, no duplicate spreadsh
   assert.equal(sentOriginal.length, 101);
   assert.deepEqual(sentOriginal, demoRecords);
   assert.deepEqual(sentOriginal.slice(98), [
-    [" ", "person98@example.test", "Research"],
-    ["Person 99", "missing-at", "Research"],
-    ["Person 100", " PERSON1@EXAMPLE.TEST ", "Research"],
+    ["000098", "Notebook", "buyer18@example.test", "3", "3.20"],
+    ["000099", "Cable", "missing-at", "4", "7.00", "2026-11-15"],
+    demoRecords[1],
   ]);
 
   // Cell text is sent as-is: leading zeros, formulas, whitespace and quoting survive as strings.

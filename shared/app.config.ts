@@ -10,12 +10,16 @@ export const appConfig = Object.freeze({
     /** Input extensions and MIME hints presented by the native file picker. */
     acceptedFileExtensions: Object.freeze([".csv"] as const),
     acceptedFileTypes: Object.freeze(["text/csv", ".csv"] as const),
-    /** Required lowercase headers and their existing row-validation semantics. */
-    columns: Object.freeze({
-      name: Object.freeze({ required: true }),
-      email: Object.freeze({ required: true, format: "^[^\\s@]+@[^\\s@.]+(?:\\.[^\\s@.]+)+$" }),
-      department: Object.freeze({ required: true }),
-    }),
+    /** Maximum columns in the header. */
+    maxColumns: 200,
+    /** Shape-only email rule; no deliverability claim. */
+    emailPattern: "^[^\\s@]+@[^\\s@.]+(?:\\.[^\\s@.]+)+$",
+    /** A column gets a non-text type when this share of at least `minValues` non-blank cells agrees. */
+    inference: Object.freeze({ minValues: 5, agreement: 0.9 }),
+    /** Header words that keep a column as text, however numeric it looks. */
+    textHeaderWords: Object.freeze(["id", "code", "sku", "zip", "postal", "postcode", "pincode", "pin", "phone", "mobile", "account"] as const),
+    /** Header words that set the type when there are too few values to infer it. */
+    typedHeaderWords: Object.freeze({ email: "email", date: "date" } as const),
   }),
   /** Persisted history: default and maximum GET /api/checks result counts. */
   history: Object.freeze({ pageSize: 20, maximumPageSize: 50 }),
@@ -26,6 +30,7 @@ export const appConfig = Object.freeze({
     health: "/api/health",
     ready: "/api/ready",
     checks: "/api/checks",
+    checksPreview: "/api/checks/preview",
     googleStatus: "/api/google/status",
     googleStart: "/api/google/start",
     googleCallback: "/api/google/callback",
@@ -34,7 +39,10 @@ export const appConfig = Object.freeze({
   /** User-facing policy messages used at more than one application boundary. */
   messages: Object.freeze({
     fileSize: (mebibytes: number) => `File exceeds ${mebibytes} MiB. Choose a smaller CSV.`,
-    requiredHeaders: "Use exactly name, email, department in any order.",
+    excelFile: "This is an Excel workbook. Save it as CSV (UTF-8), then upload the CSV.",
+    otherDelimiter: "Use a comma-separated file. This one looks separated by semicolons, tabs or pipes.",
+    noHeader: "The first row looks like data. Add a header row that names each column.",
+    tooManyColumns: (count: number) => `CSV exceeds ${count} columns.`,
     emptyCsv: "Include a header and at least one data record.",
     invalidUtf8: "Use a UTF-8 CSV file.",
     csvSyntax: "CSV quotes or record structure could not be read.",

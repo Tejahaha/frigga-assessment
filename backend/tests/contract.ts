@@ -5,7 +5,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 const document = parse(readFileSync("backend/openapi.yaml", "utf8"));
 const ajv = new Ajv2020({ strict: false, validateFormats: false });
 ajv.addSchema({ $id: "preflight", components: document.components });
-export function contract(name: "Result" | "Summary" | "Error", value: unknown) {
+export function contract(name: "Result" | "CheckResult" | "Summary" | "Error", value: unknown) {
   const validate = ajv.compile({
     $ref: `preflight#/components/schemas/${name}`,
   });

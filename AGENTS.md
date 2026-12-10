@@ -8,7 +8,7 @@ CSV Preflight: React frontend, Express + MongoDB backend, pure CSV rules. Setup 
 | --- | --- |
 | UI, pages, styles | `frontend/src` (theme in `frontend/src/styles/theme.css`) |
 | CSV rules and export logic | `backend/core/src` |
-| Shared non-secret policy (limits, columns, routes) | `shared/app.config.ts` |
+| Shared non-secret policy (limits, type rules, routes) | `shared/app.config.ts` |
 | HTTP, Mongo repository, Google Sheets | `backend/src` |
 | Tests | `backend/tests` (unit, integration, startup, import) |
 | Browser checks, runners, local Mongo | `backend/scripts` |
@@ -28,7 +28,7 @@ Read only what the change touches.
 - Original downloads stay byte-exact; cleaned downloads keep original values, header order and row order.
 - Never store uploaded cells, emails, filenames or per-row errors in Mongo. History is summary counts only.
 - Secrets and Google tokens stay server-side.
-- Change shared limits, columns and routes in `shared/app.config.ts`, not in copies.
+- Change shared limits, type rules and routes in `shared/app.config.ts`, not in copies.
 - Ask before adding a dependency.
 
 ## Verification

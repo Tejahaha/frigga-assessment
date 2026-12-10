@@ -11,7 +11,7 @@ import { isolatedMongo, testDatabase } from "./mongo.js";
 
 mkdirSync("evidence/import", { recursive: true });
 const demo = readFileSync("backend/fixtures/demo.csv");
-const demoRecords: string[][] = parse(demo);
+const demoRecords: string[][] = parse(demo, { relax_column_count: true });
 
 // ---- Google stub ----
 type Call = { method: string; url: string; body: string; auth?: string };
@@ -279,6 +279,9 @@ try {
   await q.getByRole("dialog").getByRole("button", { name: "Create new Google Sheet" }).click();
   const popup = await popupEvent;
   await expect(q.getByText("Waiting for Google sign-in")).toBeVisible();
+  // A recheck would replace the rows being imported, so it waits.
+  await q.getByText("Columns (6)").click();
+  await expect(q.getByRole("button", { name: "Recheck" })).toBeDisabled();
   await q.reload();
   await expect(q.getByRole("alert").filter({ hasText: "upload is no longer available. Re-upload the file" })).toBeVisible();
   await popup.close();

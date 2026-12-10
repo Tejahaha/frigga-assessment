@@ -51,7 +51,7 @@ function App() {
         <div className="flex items-center gap-6 max-[800px]:gap-4 max-[520px]:w-full max-[520px]:flex-wrap max-[520px]:justify-between max-[520px]:gap-3">
           <a className="flex min-h-11 items-center" href="/check">Checker</a>
           <a className="flex min-h-11 items-center" href="/#how-it-works">How it works</a>
-          <span className="max-[520px]:w-full max-[520px]:text-app-muted">Fixed CSV template</span>
+          <span className="max-[520px]:w-full max-[520px]:text-app-muted">Any headered CSV</span>
         </div>
       </footer>
     </>

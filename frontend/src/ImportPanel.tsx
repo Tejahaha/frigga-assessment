@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "./components/arc/button/button.js";
 import { countUnsafeCells, exportCSV } from "../../backend/core/src/export.js";
-import type { Result } from "../../backend/core/src/index.js";
+import type { CheckResult, ColumnOverride } from "../../backend/core/src/index.js";
 import { download } from "./download.js";
 import { ApiError } from "./api/client.js";
 import { getGoogleStatus, importToSheets } from "./features/import/api.js";
@@ -16,9 +16,12 @@ import { appConfig } from "../../shared/app.config.js";
 /** One checked (or rejected-as-a-whole) upload. `original` holds the exact uploaded bytes. */
 export type Run = {
   version: number;
+  /** Bumped by every recheck, so the choice and import key reset with the new rows. */
+  revision?: number;
+  overrides?: ColumnOverride[];
   name: string;
   original: Blob;
-  result?: Result;
+  result?: CheckResult;
   failure?: string; // whole-file problem: the check could not produce row results
 };
 
@@ -34,7 +37,12 @@ type Status =
 export const PENDING_CONSENT = "preflight-google-consent-pending";
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-export default function ImportPanel({ run }: { run: Run }) {
+export default function ImportPanel({ run, locked = false, onBusyChange }: {
+  run: Run;
+  /** A recheck is replacing these rows: no action may start on them. */
+  locked?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+}) {
   const result = run.result;
   const cleanedProblem = !result
     ? `The file could not be checked: ${run.failure}`
@@ -74,8 +82,12 @@ export default function ImportPanel({ run }: { run: Run }) {
   const passed = result?.counts.passed ?? 0;
   const flagged = result?.counts.rejected ?? 0;
   const rows = source === "cleaned" ? passed : total;
-  const unsafeCells = result ? countUnsafeCells([...result.passing, ...result.rejected]) : 0;
+  const unsafeCells = result ? countUnsafeCells([{ cells: result.headers }, ...result.passing, ...result.rejected]) : 0;
   const busy = status.kind === "connecting" || status.kind === "importing";
+  useEffect(() => {
+    onBusyChange?.(busy);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
   const importProblem = !result
     ? `Direct import is unavailable: ${run.failure} You can still download the original file unchanged.`
     : google && !google.configured
@@ -138,6 +150,7 @@ export default function ImportPanel({ run }: { run: Run }) {
       form.append("source", chosen);
       form.append("expectedRows", String(chosen === "cleaned" ? passed : total));
       form.append("requestKey", requestKey.current);
+      if (run.overrides?.length) form.append("overrides", JSON.stringify(run.overrides));
       form.append("file", run.original, run.name);
       try {
         const body = await importToSheets(form);
@@ -230,11 +243,11 @@ export default function ImportPanel({ run }: { run: Run }) {
         <Button
           variant="primary"
           onClick={() => setConfirming("import")}
-          disabled={!source || !result || !google?.configured || busy || status.kind === "done"}
+          disabled={!source || !result || !google?.configured || busy || locked || status.kind === "done"}
         >
           {status.kind === "importing" ? "Importing…" : "Import to Google Sheets"}
         </Button>
-        <Button variant="secondary" onClick={downloadSelected} disabled={!source || busy}>
+        <Button variant="secondary" onClick={downloadSelected} disabled={!source || busy || locked}>
           Download selected CSV
         </Button>
       </div>

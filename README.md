@@ -2,7 +2,7 @@
 
 A React, Express and MongoDB application that checks a CSV before import. Choose a file, run the check, inspect rejected records, and download passing records when the spreadsheet formula guard permits it.
 
-The fixed template is `name,email,department`. Passing these checks does not guarantee acceptance by another importer. All included data is fictional.
+It works with any headered, comma-separated UTF-8 CSV: columns come from the file's header. Passing these checks does not guarantee acceptance by another importer. All included data is fictional.
 
 ## Requirements and setup
 
@@ -27,7 +27,7 @@ In another terminal:
 npm start
 ```
 
-Open **http://127.0.0.1:3000**, then choose **Open checker**, or visit **/check** directly. Download the fictional demo or select `backend/fixtures/demo.csv`. Run check should show **100 total, 97 passed, 3 rejected**. Rejected records are 99 (missing name), 100 (email format), and 101 (duplicate of record 2). The cleaned download contains 97 unchanged data records.
+Open **http://127.0.0.1:3000**, then choose **Open checker**, or visit **/check** directly. Download the fictional demo or select `backend/fixtures/demo.csv`. Run check should show **100 total, 97 passed, 3 rejected**. Rejected records are 99 (one cell short), 100 (not an email), and 101 (exact copy of record 2). The cleaned download contains 97 unchanged data records.
 
 Reloading clears the file, result rows and download; summary history remains in MongoDB.
 
@@ -56,8 +56,8 @@ Defaults work without an environment file. Copy `.env.example` to `.env` to over
 | Workflow illustration | `frontend/public/workflow-illustration.png` |
 | Shared header, navigation and reveal footer | `frontend/src/main.tsx` |
 | CSV picker, validation results and history composition | `frontend/src/Checker.tsx` |
-| CSV row and export rules | `backend/core/src/index.ts` and `backend/core/src/export.ts` |
-| CSV limits, required columns, routes and shared messages | `shared/app.config.ts` |
+| CSV row, column-type and export rules | `backend/core/src/index.ts`, `columns.ts` and `export.ts` |
+| CSV limits, type inference, routes and shared messages | `shared/app.config.ts` |
 | Server environment variables and startup validation | `backend/src/lib/env.ts` |
 | Fine-grained table, record-card and animation styles | `frontend/src/ui.css` and the relevant component stylesheet |
 
@@ -109,7 +109,7 @@ backend/
   scripts/          Test runners, local Mongo, browser checks and measurements
   openapi.yaml      API contract
 shared/
-  app.config.ts     Non-secret limits, columns and routes used by frontend and backend
+  app.config.ts     Non-secret limits, type rules and routes used by frontend and backend
 .github/workflows/  CI verification
 AGENTS.md           Contributor and coding-agent guide
 ```
@@ -167,6 +167,7 @@ See [the OpenAPI contract](backend/openapi.yaml) for request and response schema
 | Route | Behavior |
 | --- | --- |
 | `POST /api/checks` | One multipart `file`; returns 201 after the summary write is acknowledged |
+| `POST /api/checks/preview` | Same file plus optional column settings; saves nothing |
 | `GET /api/checks?limit=20` | Newest summaries first; hard cap of 50 |
 | `GET /api/health` | Process liveness |
 | `GET /api/ready` | Mongo connectivity; 503 when unavailable |
@@ -179,12 +180,14 @@ File selection sends nothing. Submit uploads to Express, which decodes strict UT
 ## Rules and limits
 
 - UTF-8 comma CSV with optional BOM, LF/CRLF, quoted commas, doubled quotes and quoted newlines. Internal blank records are rejected; a final newline is a terminator. Broken quoting is a whole-file failure.
-- Require exactly lowercase `name`, `email`, and `department`, once each, in any order, after trimming header whitespace.
+- The first row is the header. Columns are addressed by position, so repeated names work; an empty name shows as "Column N". Up to 200 columns. Excel workbooks, other encodings, other delimiters and a first row that looks like data (an email, a date, or all numbers) are refused. A headerless file made only of free text cannot be detected.
 - Maximum **1 MiB**, **5,000 data records**, and **4,096 Unicode code points per cell**, inclusive. Limits return 413; unreadable/template/UTF-8 errors return 422 without a successful run.
-- All fields are required after trimming. Email uses `^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$` as a simple shape check, without a deliverability claim. Missing email receives only the required-field error.
-- Duplicate email comparison trims and lowercases within the current file. Only a locally valid row reserves its address; the first passing row wins. Logical record numbers include the header as record 1.
+- Rejected rows: wrong number of cells, a value that does not match its column's type, or an exact copy of an earlier row. Blank cells are only counted unless you mark the column required. Repeated values are allowed unless you mark the column unique. Logical record numbers include the header as record 1.
+- Types are text, number, date or email. A non-text type needs at least 5 non-blank values with 90% agreement; on smaller files the header words "email" and "date" set it. ID, code, SKU, postal and phone headers, and numbers with leading zeros, stay text. Cells are never rewritten.
+- Dates that could be day-first or month-first are accepted either way until you choose an order under **Columns**, then **Recheck**.
+- Email uses `^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$` as a simple shape check, without a deliverability claim.
 - Downloads preserve original passing values, header order and row order. Filtering the visible rejected list does not change the export.
-- Block the entire export if a passing cell contains tab/CR/LF in leading whitespace, or begins with `=`, `+`, `-`, or `@` after leading whitespace. Show the affected record/field without rewriting values. This export restriction is separate from row rejection. Zero passing rows means no download.
+- Block the entire export if a header or passing cell contains tab/CR/LF in leading whitespace, or begins with `=`, `+`, `-`, or `@` after leading whitespace. Two whole-cell exceptions pass: a signed number such as `-12.50`, and a `+` country-code phone number of 8 to 15 digits. Show the affected record/column without rewriting values. This export restriction is separate from row rejection. Zero passing rows means no download.
 
 Synchronous processing is deliberate under bounded limits. A queue would need measured workload evidence to justify its complexity.
 

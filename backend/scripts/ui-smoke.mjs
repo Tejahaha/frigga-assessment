@@ -57,7 +57,7 @@ try {
     await page.evaluate(() => document.fonts.ready);
     for (const [name, code, record] of [
       ["Passing", "pass", 2],
-      ["Missing name", "missing", 99],
+      ["Invalid email", "invalid", 100],
       ["Duplicate", "duplicate", 101],
     ]) {
       await page.getByRole("button", { name, exact: true }).click();
@@ -78,7 +78,7 @@ try {
         .locator(".record-field dd")
         .allTextContents();
       expect(fieldValues).toEqual(
-        sourceRow.cells.map((value) =>
+        sourceRow.cells.slice(0, 3).map((value) =>
           value.trim() ? value : "Missing value",
         ),
       );
@@ -103,8 +103,8 @@ try {
     await expect(
       page.getByRole("button", { name: "Download selected CSV" }),
     ).toBeEnabled();
-    await expect(page.locator(".results tbody")).toContainText(
-      "Already used by passing record 2.",
+    await expect(page.locator(".rejection-table tbody")).toContainText(
+      "Same as record 2 in every cell.",
     );
     await expect(page.locator("#result-title")).toBeFocused();
     await expect(page.locator(".file-controls")).not.toHaveAttribute(
@@ -125,7 +125,7 @@ try {
     });
     evidence.push({ width, countText, countsTop, overflow: false });
     await page.locator(".file-controls summary").click();
-    await page.locator("#filter").selectOption("DUPLICATE_EMAIL");
+    await page.locator("#filter").selectOption("DUPLICATE_ROW");
     await expect(page.locator(".file-controls")).toHaveAttribute("open", "");
     await page.locator("#filter").selectOption("");
     await page.locator("#file").setInputFiles("backend/fixtures/malformed.csv");
@@ -172,8 +172,8 @@ try {
     fullPage: true,
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.getByRole("button", { name: "Missing name", exact: true }).click();
-  await expect(page.locator(".decision-title")).toHaveText("Enter name.");
+  await page.getByRole("button", { name: "Invalid email", exact: true }).click();
+  await expect(page.locator(".decision-title")).toHaveText("\"missing-at\" is not a valid email: it needs a name, @ and a dotted domain.");
   await page.evaluate(() => new Promise(requestAnimationFrame));
   const reducedState = await page.locator(".record-fields").evaluate((el) => ({
     opacity: Number(getComputedStyle(el).opacity),
@@ -191,7 +191,7 @@ try {
   const many =
     "name,email,department\n" +
     Array.from({ length: 45 }, (_, i) =>
-      i === 44 ? " ,last@example.test,D" : "Person " + i + ",bad,D",
+      i === 44 ? "Last,bad,D" : "Person " + i + ",short",
     ).join("\n");
   await page.locator("#file").setInputFiles({
     name: "many-issues.csv",
@@ -213,7 +213,7 @@ try {
   expect(mobileOrder).toEqual(desktopOrder);
   await page.getByRole("button", { name: "Next", exact: true }).click();
   await expect(page.locator(".pagination>span")).toContainText("page 2 of 3");
-  await page.locator("#filter").selectOption("REQUIRED");
+  await page.locator("#filter").selectOption("TYPE_CONFLICT");
   await expect(page.locator(".pagination>span")).toContainText("page 1 of 1");
   await expect(page.locator(".mobile-issues")).toContainText("Record 46");
   // Landing links and demo are real, not inert preview controls.
@@ -232,9 +232,9 @@ try {
   await page.getByRole("button", { name: "Passing", exact: true }).focus();
   await page.keyboard.press("ArrowRight");
   await expect(
-    page.getByRole("button", { name: "Missing name", exact: true }),
+    page.getByRole("button", { name: "Invalid email", exact: true }),
   ).toBeFocused();
-  await expect(page.locator(".case-note")).toHaveText("Record 99: Enter name.");
+  await expect(page.locator(".case-note")).toHaveText("Record 100: \"missing-at\" is not a valid email: it needs a name, @ and a dotted domain.");
   await page.evaluate(() => {
     window.uiAnnouncements = [];
     new MutationObserver(() =>
@@ -253,7 +253,7 @@ try {
   const afterBox = await page.locator(".record-sheet").boundingBox();
   expect(Math.abs(beforeBox.height - afterBox.height)).toBeLessThan(1);
   expect(await page.evaluate(() => window.uiAnnouncements)).toEqual([
-    "Record 101: Already used by passing record 2.",
+    "Record 101: Same as record 2 in every cell.",
   ]);
   expect(await page.locator('[role="status"]').count()).toBe(1);
   writeFileSync(

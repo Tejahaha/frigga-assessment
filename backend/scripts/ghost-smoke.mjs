@@ -171,9 +171,9 @@ try {
     });
     expect(clipped).toBe(false);
     await page
-      .getByRole("button", { name: "Missing name", exact: true })
+      .getByRole("button", { name: "Invalid email", exact: true })
       .click();
-    await expect(page.locator(".decision-title")).toHaveText("Enter name.");
+    await expect(page.locator(".decision-title")).toHaveText("\"missing-at\" is not a valid email: it needs a name, @ and a dotted domain.");
     await page.getByRole("button", { name: "Passing", exact: true }).click();
     await page.screenshot({
       path: `${out}/landing-${before.viewport}-dark.png`,

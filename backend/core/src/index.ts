@@ -1,36 +1,39 @@
 // CSV checking rules. Pure functions: no I/O, no database. Used by the API.
 //
-// inspect(bytes) runs these steps in order:
-//   1. decodeUtf8      bytes -> text           (rejects non-UTF-8)
-//   2. parseRecords    text  -> string[][]     (rejects broken quoting)
-//   3. checkLimits     size / record / field limits
-//   4. readHeaders     header must be name,email,department in any order
-//   5. checkRecord     per data row: REQUIRED, EMAIL_FORMAT, DUPLICATE_EMAIL, WRONG_COLUMN_COUNT
-//   6. findFormulaCells  passing cells that a spreadsheet would run as a formula block export
+// inspect(bytes, overrides) runs these steps in order:
+//   1. readRecords       bytes -> string[][]   (rejects workbooks, non-UTF-8, broken quoting, limits)
+//   2. readHeaders       first record is the header (rejects headerless and non-comma files)
+//   3. buildColumns      type, evidence and user settings per column (columns.ts)
+//   4. checkRecord       per data row: WRONG_COLUMN_COUNT, DUPLICATE_ROW, REQUIRED, TYPE_CONFLICT, DUPLICATE_VALUE
+//   5. findFormulaCells  header or passing cells a spreadsheet would run as a formula block export
 import { parse } from "csv-parse/sync";
 import { AppError } from "./errors.js";
-import { FORMULA_PREFIX } from "./export.js";
+import { isFormulaRisk } from "./export.js";
+import { buildColumns, EMAIL, isDate, matches, NUMBER, type Column, type ColumnOverride, type ColumnType } from "./columns.js";
 import { appConfig } from "../../../shared/app.config.js";
 export { AppError } from "./errors.js";
 export { exportCSV, exportRows } from "./export.js";
+export { parseOverrides, TYPES } from "./columns.js";
+export type { Column, ColumnOverride, ColumnType, DateOrder } from "./columns.js";
 
-export const FIELDS = Object.keys(appConfig.csv.columns) as readonly (keyof typeof appConfig.csv.columns)[];
-export type Field = (typeof FIELDS)[number];
 export const LIMITS = {
   bytes: appConfig.csv.maxFileBytes,
   records: appConfig.csv.maxDataRecords,
   field: appConfig.csv.maxFieldCodePoints,
+  columns: appConfig.csv.maxColumns,
 };
 
 export type Issue = {
-  field: Field | "record";
-  code: "REQUIRED" | "EMAIL_FORMAT" | "DUPLICATE_EMAIL" | "WRONG_COLUMN_COUNT";
+  /** 1-based column position, or null when the whole row is at fault. */
+  position: number | null;
+  code: "WRONG_COLUMN_COUNT" | "DUPLICATE_ROW" | "REQUIRED" | "TYPE_CONFLICT" | "DUPLICATE_VALUE";
   message: string;
+  expected?: ColumnType;
   originalRecord?: number;
 };
 /** `record` is the 1-based line number in the file (header is record 1). */
 export type Row = { record: number; cells: string[] };
-/** What is saved to history. Counts only, never row values. */
+/** What is saved to history. Counts only, never row values or column names. */
 export type Summary = {
   id: string;
   createdAt: string;
@@ -38,19 +41,21 @@ export type Summary = {
   counts: { total: number; passed: number; rejected: number };
   errorCounts: Record<string, number>;
 };
-export type Result = Summary & {
-  headers: Field[];
+/** One run of the rules. Exists only in the response and the browser session. */
+export type CheckResult = Omit<Summary, "id" | "createdAt"> & {
+  /** Header cells exactly as in the file. */
+  headers: string[];
+  columns: Column[];
   passing: Row[];
   rejected: (Row & { issues: Issue[] })[];
   exportStatus: {
     allowed: boolean;
-    reasons: { record: number; field: Field; code: "FORMULA_PREFIX" }[];
+    reasons: { record: number; position: number; code: "FORMULA_PREFIX" }[];
   };
 };
+export type Result = Summary & CheckResult;
 
-const EMAIL = new RegExp(appConfig.csv.columns.email.format, "u");
-
-/** Steps 1-3: every record of the file, unfiltered, exactly as the parser read it. */
+/** Every record of the file, unfiltered, exactly as the parser read it. */
 export function readRecords(input: Uint8Array): string[][] {
   if (input.byteLength > LIMITS.bytes)
     throw new AppError(413, "FILE_LIMIT", appConfig.messages.fileTooLarge(LIMITS.bytes / 1_048_576));
@@ -59,19 +64,20 @@ export function readRecords(input: Uint8Array): string[][] {
   return records;
 }
 
-export function inspect(input: Uint8Array): Omit<Result, "id" | "createdAt"> {
+export function inspect(input: Uint8Array, overrides: ColumnOverride[] = []): CheckResult {
   const records = readRecords(input);
   const headers = readHeaders(records[0]);
+  const data = records.slice(1);
+  const columns = buildColumns(headers, data.filter((cells) => cells.length === headers.length), overrides);
 
   const passing: Row[] = [];
-  const rejected: Result["rejected"] = [];
+  const rejected: CheckResult["rejected"] = [];
   const errorCounts: Record<string, number> = {};
-  // lower-cased email -> record number of the first passing row that used it
-  const seenEmails = new Map<string, number>();
+  const seen: Seen = { rows: new Map(), values: new Map() };
 
-  records.slice(1).forEach((cells, i) => {
+  data.forEach((cells, i) => {
     const record = i + 2; // +1 for 1-based, +1 for the header line
-    const issues = checkRecord(cells, headers, seenEmails, record);
+    const issues = checkRecord(cells, columns, seen, record);
     if (issues.length === 0) {
       passing.push({ record, cells });
       return;
@@ -82,31 +88,34 @@ export function inspect(input: Uint8Array): Omit<Result, "id" | "createdAt"> {
       errorCounts[code] = (errorCounts[code] ?? 0) + 1;
   });
 
-  const reasons = findFormulaCells(passing, headers);
+  const reasons = findFormulaCells([{ record: 1, cells: headers }, ...passing]);
   return {
-    templateVersion: "1",
+    templateVersion: "2",
     headers,
-    counts: {
-      total: records.length - 1,
-      passed: passing.length,
-      rejected: rejected.length,
-    },
+    columns,
+    counts: { total: data.length, passed: passing.length, rejected: rejected.length },
     errorCounts,
     passing,
     rejected,
-    exportStatus: {
-      allowed: passing.length > 0 && reasons.length === 0,
-      reasons,
-    },
+    exportStatus: { allowed: passing.length > 0 && reasons.length === 0, reasons },
   };
 }
 
 function decodeUtf8(input: Uint8Array): string {
+  const startsWith = (...bytes: number[]) => bytes.every((byte, i) => input[i] === byte);
+  // .xlsx is a zip archive; .xls is an OLE compound file.
+  if (startsWith(0x50, 0x4b, 0x03, 0x04) || startsWith(0xd0, 0xcf, 0x11, 0xe0))
+    throw new AppError(422, "EXCEL_FILE", appConfig.messages.excelFile);
+  const wrongEncoding = new AppError(422, "INVALID_UTF8", appConfig.messages.invalidUtf8);
+  let text: string;
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(input);
+    text = new TextDecoder("utf-8", { fatal: true }).decode(input);
   } catch {
-    throw new AppError(422, "INVALID_UTF8", appConfig.messages.invalidUtf8);
+    throw wrongEncoding;
   }
+  // UTF-16 without a byte-order mark decodes "successfully" but is full of NULs.
+  if (text.includes("\0")) throw wrongEncoding;
+  return text;
 }
 
 function parseRecords(text: string): string[][] {
@@ -118,104 +127,109 @@ function parseRecords(text: string): string[][] {
       max_record_size: LIMITS.bytes,
     });
   } catch {
-    throw new AppError(
-      422,
-      "CSV_SYNTAX",
-      appConfig.messages.csvSyntax,
-    );
+    throw new AppError(422, "CSV_SYNTAX", appConfig.messages.csvSyntax);
   }
 }
 
 function checkLimits(records: string[][]) {
-  if (records.length < 2)
-    throw new AppError(
-      422,
-      "EMPTY_CSV",
-      appConfig.messages.emptyCsv,
-    );
+  if (records.length < 2) throw new AppError(422, "EMPTY_CSV", appConfig.messages.emptyCsv);
   if (records.length - 1 > LIMITS.records)
     throw new AppError(413, "RECORD_LIMIT", appConfig.messages.tooManyRecords(LIMITS.records));
+  if (records[0].length > LIMITS.columns)
+    throw new AppError(413, "COLUMN_LIMIT", appConfig.messages.tooManyColumns(LIMITS.columns));
   // Array.from counts characters (code points), not UTF-16 units.
   const tooLong = (cell: string) => Array.from(cell).length > LIMITS.field;
   if (records.some((row) => row.some(tooLong)))
-    throw new AppError(
-      413,
-      "FIELD_LIMIT",
-      appConfig.messages.fieldTooLong(LIMITS.field),
-    );
+    throw new AppError(413, "FIELD_LIMIT", appConfig.messages.fieldTooLong(LIMITS.field));
 }
 
-function readHeaders(firstRow: string[]): Field[] {
-  const header = firstRow.map((s) => s.trim());
-  const valid =
-    header.length === FIELDS.length &&
-    new Set(header).size === FIELDS.length &&
-    header.every((h) => FIELDS.includes(h as Field));
-  if (!valid)
-    throw new AppError(
-      422,
-      "HEADERS",
-      appConfig.messages.requiredHeaders,
-    );
-  return header as Field[];
+function readHeaders(header: string[]): string[] {
+  if (header.length === 1 && /[;\t|]/.test(header[0]))
+    throw new AppError(422, "WRONG_DELIMITER", appConfig.messages.otherDelimiter);
+  // ponytail: heuristic. A headerless file made only of free text cannot be told apart from a header.
+  const names = header.map((cell) => cell.trim()).filter(Boolean);
+  const looksLikeData =
+    names.length === 0 ||
+    names.some((name) => EMAIL.test(name) || isDate(name)) ||
+    names.every((name) => NUMBER.test(name));
+  if (looksLikeData) throw new AppError(422, "NO_HEADER", appConfig.messages.noHeader);
+  return header;
 }
 
-/** Returns the issues for one data row. Records a new passing email in `seenEmails`. */
-function checkRecord(
-  cells: string[],
-  headers: Field[],
-  seenEmails: Map<string, number>,
-  record: number,
-): Issue[] {
-  if (cells.length !== FIELDS.length)
+type Seen = {
+  /** whole row -> first record with exactly these cells */
+  rows: Map<string, number>;
+  /** column position and value -> first passing record, for unique columns */
+  values: Map<string, number>;
+};
+
+/** Returns the issues for one data row, and remembers what it saw. */
+function checkRecord(cells: string[], columns: Column[], seen: Seen, record: number): Issue[] {
+  if (cells.length !== columns.length)
     return [
       {
-        field: "record",
+        position: null,
         code: "WRONG_COLUMN_COUNT",
-        message: "This record must have exactly three fields.",
+        message: `Expected ${columns.length} cells, found ${cells.length}.`,
       },
     ];
 
-  const value = (field: Field) => cells[headers.indexOf(field)].trim();
-  const issues = FIELDS.flatMap((field) => validateRequired(field, value(field)));
-  const email = value("email");
-  issues.push(...validateEmail(email));
-  if (issues.length) return issues;
+  const issues: Issue[] = [];
+  const rowKey = JSON.stringify(cells);
+  const first = seen.rows.get(rowKey);
+  if (first === undefined) seen.rows.set(rowKey, record);
+  else
+    issues.push({ position: null, code: "DUPLICATE_ROW", message: `Same as record ${first} in every cell.`, originalRecord: first });
 
-  return detectDuplicateEmail(email, seenEmails, record);
+  for (const column of columns) {
+    const value = cells[column.position - 1].trim();
+    if (!value) {
+      if (column.required)
+        issues.push({ position: column.position, code: "REQUIRED", message: `${column.label} is required.` });
+    } else if (!matches(column.type, value, column.dateOrder))
+      issues.push({ position: column.position, code: "TYPE_CONFLICT", message: typeConflict(column, value), expected: column.type });
+  }
+  // Only otherwise valid rows reserve a unique value, so a rejected row never blocks a good one.
+  return issues.length ? issues : checkUnique(cells, columns, seen, record);
 }
 
-/** Required-field rule. Whitespace only remains missing after the caller trims values. */
-function validateRequired(field: Field, value: string): Issue[] {
-  return value ? [] : [{ field, code: "REQUIRED", message: `Enter ${field}.` }];
+function checkUnique(cells: string[], columns: Column[], seen: Seen, record: number): Issue[] {
+  const keys: string[] = [];
+  const issues: Issue[] = [];
+  for (const column of columns.filter((c) => c.unique)) {
+    const value = cells[column.position - 1].trim();
+    if (!value) continue;
+    const key = JSON.stringify([column.position, column.type === "email" ? value.toLowerCase() : value]);
+    const original = seen.values.get(key);
+    if (original === undefined) keys.push(key);
+    else
+      issues.push({
+        position: column.position,
+        code: "DUPLICATE_VALUE",
+        message: `${column.label} already used by passing record ${original}.`,
+        originalRecord: original,
+      });
+  }
+  if (!issues.length) for (const key of keys) seen.values.set(key, record);
+  return issues;
 }
 
-/** Shape-only email rule; it does not attempt a deliverability check. */
-function validateEmail(email: string): Issue[] {
-  return email && !EMAIL.test(email)
-    ? [{ field: "email", code: "EMAIL_FORMAT", message: "Use an email with a local part and dotted domain." }]
-    : [];
+const REASONS: Record<ColumnType, string> = {
+  text: "",
+  number: "use digits with an optional sign and decimal point",
+  email: "it needs a name, @ and a dotted domain",
+  date: "use a real date as YYYY-MM-DD or in the chosen day/month order",
+};
+
+function typeConflict(column: Column, value: string): string {
+  const shown = value.length > 60 ? `${value.slice(0, 60)}…` : value;
+  return `"${shown}" is not a valid ${column.type}: ${REASONS[column.type]}.`;
 }
 
-/** Duplicate rule runs only after local rules pass, so rejected rows never reserve addresses. */
-function detectDuplicateEmail(email: string, seenEmails: Map<string, number>, record: number): Issue[] {
-  const key = email.toLowerCase();
-  const originalRecord = seenEmails.get(key);
-  if (originalRecord !== undefined)
-    return [{ field: "email", code: "DUPLICATE_EMAIL", message: `Already used by passing record ${originalRecord}.`, originalRecord }];
-  seenEmails.set(key, record);
-  return [];
-}
-
-function findFormulaCells(passing: Row[], headers: Field[]) {
-  return passing.flatMap((row) =>
-    row.cells
-      .map((cell, i) => ({ cell, field: headers[i] }))
-      .filter(({ cell }) => FORMULA_PREFIX.test(cell))
-      .map(({ field }) => ({
-        record: row.record,
-        field,
-        code: "FORMULA_PREFIX" as const,
-      })),
+function findFormulaCells(rows: Row[]) {
+  return rows.flatMap((row) =>
+    row.cells.flatMap((cell, i) =>
+      isFormulaRisk(cell) ? [{ record: row.record, position: i + 1, code: "FORMULA_PREFIX" as const }] : [],
+    ),
   );
 }

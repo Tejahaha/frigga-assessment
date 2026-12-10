@@ -3,13 +3,14 @@
 //   GET  /api/ready    Mongo answers a ping
 //   GET  /api/checks   latest run summaries (?limit=1..50, default 20)
 //   POST /api/checks   multipart upload, field "file" -> full check result
+//   POST /api/checks/preview   same file plus "overrides"; saves nothing
 //   everything else    serves the built React app (frontend/dist)
 // Every error leaves as { error: { code, message, requestId } }.
 import express from "express";
 import multer from "multer";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { AppError, inspect, LIMITS } from "../core/src/index.js";
+import { AppError, inspect, LIMITS, parseOverrides } from "../core/src/index.js";
 import type { Repository } from "./repository.js";
 import { googleRoutes, type GoogleConfig } from "./google.js";
 import { appConfig } from "../../shared/app.config.js";
@@ -54,6 +55,13 @@ export function createApp(
       }),
     );
     res.status(201).json({ ...result, ...summary });
+  });
+
+  // Recheck with the user's column settings. Never touches the database.
+  app.post(appConfig.apiRoutes.checksPreview, uploadForPreview, (req, res) => {
+    if (!req.file)
+      throw new AppError(400, "FILE_REQUIRED", "Choose one CSV file in the file field.");
+    res.json(inspect(req.file.buffer, parseOverrides(req.body?.overrides)));
   });
 
   app.use("/api", googleRoutes(google, appConfig));
@@ -108,15 +116,16 @@ async function fromDb<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-// Files are kept in memory, never written to disk.
-const multerUpload = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: LIMITS.bytes, files: 1, fields: 0, parts: 2, fieldNameSize: 100 },
-}).single("file");
-
-/** Parses the multipart body and turns every upload failure into an AppError. */
-const uploadOneFile: express.RequestHandler = (req, res, next) =>
-  multerUpload(req, res, (error: unknown) => {
+/**
+ * Parses one in-memory file (never written to disk) plus up to `fields` text fields,
+ * and turns every upload failure into an AppError.
+ */
+function upload(fields: number): express.RequestHandler {
+  const parseBody = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: LIMITS.bytes, files: 1, fields, parts: fields + 2, fieldNameSize: 100, fieldSize: 20_000 },
+  }).single("file");
+  return (req, res, next) => parseBody(req, res, (error: unknown) => {
     if (!error) return next();
     if (error instanceof multer.MulterError)
       return next(
@@ -134,6 +143,9 @@ const uploadOneFile: express.RequestHandler = (req, res, next) =>
       ),
     );
   });
+}
+const uploadOneFile = upload(0);
+const uploadForPreview = upload(1);
 
 // Express recognises error middleware by its four parameters, so `_next` must stay.
 function errorHandler(

@@ -2,14 +2,14 @@ openapi: 3.1.0
 info:
   title: CSV Preflight API
   version: "1.0.0"
-  description: Private loopback instance. UTF-8 comma CSV with strict double-quote escaping and LF/CRLF. Every response uses Cache-Control no-store. Raw records exist only in the POST response and browser memory. Validation does not guarantee importability.
+  description: Private loopback instance. Headered UTF-8 comma CSV with strict double-quote escaping and LF/CRLF. Every response uses Cache-Control no-store. Raw records exist only in the POST response and browser memory. Validation does not guarantee importability.
 servers:
   - url: http://127.0.0.1:3000
 paths:
   /api/checks:
     post:
       summary: Check one CSV and persist its summary before returning success
-      description: Exactly one file field, no other parts. At most 1048576 bytes inclusive, 5000 logical data records, 4096 Unicode code points per field. Headers are trimmed and must be exactly lowercase name, email, department, in any order. Recoverable wrong widths reject individual records. Missing or invalid headers, empty/header-only, broken quotes and invalid UTF-8 reject the whole file. No automatic retries.
+      description: Exactly one file field, no other parts. At most 1048576 bytes inclusive, 5000 logical data records, 200 columns, 4096 Unicode code points per field. Columns come from the header row and are addressed by 1-based position. Wrong widths, type conflicts and later exact duplicate rows reject individual records. Excel workbooks, non-UTF-8 text, other delimiters, a first row that looks like data, empty/header-only files and broken quotes reject the whole file. No automatic retries.
       requestBody:
         required: true
         content:
@@ -57,6 +57,30 @@ paths:
                     }
         "400": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /api/checks/preview:
+    post:
+      summary: Run the same rules with the user's column settings. Saves nothing.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                overrides: { type: string, description: "JSON array of ColumnOverride" }
+      responses:
+        "200":
+          description: Result without a saved summary
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CheckResult" }
+        "400": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
   /api/google/status:
     get:
       summary: Whether Google Sheets import is configured and this browser session is connected. Never returns tokens.
@@ -103,6 +127,7 @@ paths:
                 source: { type: string, enum: [cleaned, original] }
                 expectedRows: { type: integer, minimum: 0 }
                 requestKey: { type: string, pattern: "^[\\w-]{8,64}$" }
+                overrides: { type: string, description: "Optional JSON array of ColumnOverride, used for the cleaned source" }
       responses:
         "201":
           description: All rows written
@@ -137,7 +162,7 @@ paths:
 components:
   responses:
     Error:
-      description: 400 malformed multipart/query; 413 byte/record/field processing limit; 422 CSV/template; 503 persistence unavailable; 500 unexpected defect. No successful run for whole-file errors. No driver messages or uploaded cell values.
+      description: 400 malformed multipart/query; 413 byte/record/column/field processing limit; 422 unreadable or unsupported file; 503 persistence unavailable; 500 unexpected defect. No successful run for whole-file errors. No driver messages or uploaded cell values.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -165,7 +190,7 @@ components:
       properties:
         id: { type: string }
         createdAt: { type: string, format: date-time }
-        templateVersion: { type: string, const: "1" }
+        templateVersion: { type: string, enum: ["1", "2"], description: Version of the checking rules. 1 is the retired fixed template. }
         counts: { $ref: "#/components/schemas/Counts" }
         errorCounts:
           type: object
@@ -175,9 +200,9 @@ components:
         {
           id: 675000000000000000000001,
           createdAt: "2026-12-09T12:00:00.000Z",
-          templateVersion: "1",
+          templateVersion: "2",
           counts: { total: 100, passed: 97, rejected: 3 },
-          errorCounts: { REQUIRED: 1, EMAIL_FORMAT: 1, DUPLICATE_EMAIL: 1 },
+          errorCounts: { WRONG_COLUMN_COUNT: 1, TYPE_CONFLICT: 1, DUPLICATE_ROW: 1 },
         }
     Row:
       type: object
@@ -195,60 +220,82 @@ components:
             items: { type: string },
             description: Original untrimmed values in header order,
           }
+    ColumnType: { type: string, enum: [text, number, date, email] }
+    ColumnOverride:
+      type: object
+      required: [position]
+      properties:
+        position: { type: integer, minimum: 1 }
+        type: { $ref: "#/components/schemas/ColumnType" }
+        required: { type: boolean }
+        unique: { type: boolean }
+        dateOrder: { type: string, enum: [DMY, MDY] }
+    Column:
+      type: object
+      required: [position, originalLabel, label, type, inferredType, evidence, nonBlank, blank, required, unique, needsDateOrder]
+      properties:
+        position: { type: integer, minimum: 1 }
+        originalLabel: { type: string }
+        label: { type: string }
+        type: { $ref: "#/components/schemas/ColumnType" }
+        inferredType: { $ref: "#/components/schemas/ColumnType" }
+        evidence: { type: integer, minimum: 0, description: Non-blank cells matching type }
+        nonBlank: { type: integer, minimum: 0 }
+        blank: { type: integer, minimum: 0 }
+        required: { type: boolean }
+        unique: { type: boolean }
+        dateOrder: { type: string, enum: [DMY, MDY] }
+        needsDateOrder: { type: boolean }
     Issue:
       type: object
-      required: [field, code, message]
+      required: [position, code, message]
       properties:
-        field: { type: string, enum: [name, email, department, record] }
+        position: { type: [integer, "null"], minimum: 1, description: Column position; null for a whole-row problem }
         code:
           {
             type: string,
-            enum: [REQUIRED, EMAIL_FORMAT, DUPLICATE_EMAIL, WRONG_COLUMN_COUNT],
+            enum: [WRONG_COLUMN_COUNT, DUPLICATE_ROW, REQUIRED, TYPE_CONFLICT, DUPLICATE_VALUE],
           }
         message: { type: string }
+        expected: { $ref: "#/components/schemas/ColumnType" }
         originalRecord: { type: integer, minimum: 2 }
+    CheckResult:
+      type: object
+      required: [templateVersion, counts, errorCounts, headers, columns, passing, rejected, exportStatus]
+      properties:
+        templateVersion: { type: string, const: "2" }
+        counts: { $ref: "#/components/schemas/Counts" }
+        errorCounts: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+        headers: { type: array, minItems: 1, items: { type: string }, description: Header cells exactly as uploaded }
+        columns: { type: array, minItems: 1, items: { $ref: "#/components/schemas/Column" } }
+        passing: { type: array, items: { $ref: "#/components/schemas/Row" } }
+        rejected:
+          type: array
+          items:
+            allOf:
+              - { $ref: "#/components/schemas/Row" }
+              - type: object
+                required: [issues]
+                properties:
+                  issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        exportStatus:
+          type: object
+          required: [allowed, reasons]
+          properties:
+            allowed: { type: boolean }
+            reasons:
+              type: array
+              items:
+                type: object
+                required: [record, position, code]
+                properties:
+                  record: { type: integer, minimum: 1, description: 1 is the header }
+                  position: { type: integer, minimum: 1 }
+                  code: { type: string, const: FORMULA_PREFIX }
     Result:
       allOf:
         - { $ref: "#/components/schemas/Summary" }
-        - type: object
-          required: [headers, passing, rejected, exportStatus]
-          properties:
-            headers:
-              {
-                type: array,
-                minItems: 3,
-                maxItems: 3,
-                items: { type: string, enum: [name, email, department] },
-              }
-            passing:
-              { type: array, items: { $ref: "#/components/schemas/Row" } }
-            rejected:
-              type: array
-              items:
-                allOf:
-                  - { $ref: "#/components/schemas/Row" }
-                  - type: object
-                    required: [issues]
-                    properties:
-                      issues:
-                        {
-                          type: array,
-                          items: { $ref: "#/components/schemas/Issue" },
-                        }
-            exportStatus:
-              type: object
-              required: [allowed, reasons]
-              properties:
-                allowed: { type: boolean }
-                reasons:
-                  type: array
-                  items:
-                    type: object
-                    required: [record, field, code]
-                    properties:
-                      record: { type: integer, minimum: 2 }
-                      field: { type: string, enum: [name, email, department] }
-                      code: { type: string, const: FORMULA_PREFIX }
+        - { $ref: "#/components/schemas/CheckResult" }
     Error:
       type: object
       required: [error]

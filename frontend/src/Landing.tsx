@@ -16,34 +16,35 @@ import ScrambledText from "./components/ScrambledText.js";
 import GhostFibers from "./components/GhostFibers.js";
 import { downloadDemo } from "./download.js";
 
-// Three real records from public/demo.csv, shown in the hero record card.
+// Three real records from public/demo.csv, shown in the hero record card (first three columns).
+const fields = ["order_id", "product", "contact_email"] as const;
 const examples = {
   pass: {
     record: 2,
-    name: "Person 1",
-    email: "person1@example.test",
-    department: "Research",
+    order_id: "000001",
+    product: "Desk lamp",
+    contact_email: "buyer1@example.test",
     field: "",
     issue: "Passed our checks",
     note: "This record can join the cleaned CSV.",
   },
-  missing: {
-    record: 99,
-    name: " ",
-    email: "person98@example.test",
-    department: "Research",
-    field: "name",
-    issue: "Enter name.",
+  invalid: {
+    record: 100,
+    order_id: "000099",
+    product: "Cable",
+    contact_email: "missing-at",
+    field: "contact_email",
+    issue: '"missing-at" is not a valid email: it needs a name, @ and a dotted domain.',
     note: "This record stays out of the cleaned CSV.",
   },
   duplicate: {
     record: 101,
-    name: "Person 100",
-    email: " PERSON1@EXAMPLE.TEST ",
-    department: "Research",
-    field: "email",
-    issue: "Already used by passing record 2.",
-    note: "The first passing record keeps its place.",
+    order_id: "000001",
+    product: "Desk lamp",
+    contact_email: "buyer1@example.test",
+    field: "",
+    issue: "Same as record 2 in every cell.",
+    note: "The first occurrence keeps its place.",
   },
 } as const;
 type Example = keyof typeof examples;
@@ -134,7 +135,7 @@ export default function Landing() {
               </ScrambledText>
             </h1>
             <p>
-              Catch missing fields, email mistakes and duplicates before import.
+              Catch broken rows, invalid values and duplicates before import.
             </p>
             <div className="hero-actions flex flex-wrap items-center gap-3 mt-8 max-[520px]:gap-2 max-[520px]:mt-7 max-[520px]:items-stretch">
               <a className="action-link inline-flex h-12 items-center justify-center gap-5 rounded-[var(--radius-control)] border border-app-primary bg-app-primary px-6 text-[length:var(--text-base)] font-medium text-app-primary-foreground shadow-[var(--shadow-primary-action)] transition-[background-color,box-shadow,transform] duration-[var(--duration-fast)] ease-[var(--ease-standard)] hover:-translate-y-px hover:bg-app-primary-strong hover:shadow-[var(--shadow-primary-action-hover)] hover:no-underline max-[520px]:w-full max-[520px]:justify-between" href="/check">
@@ -159,7 +160,7 @@ export default function Landing() {
               </p>
             )}
             <p className="hero-footnote">
-              Fixed template: name, email, department
+              Works with any headered, comma-separated CSV
             </p>
           </div>
           <div className="record-scene">
@@ -194,7 +195,7 @@ export default function Landing() {
                 initial={false}
               >
                 <dl>
-                  {(["name", "email", "department"] as const).map((field) => (
+                  {fields.map((field) => (
                     <div
                       className={
                         row.field === field
@@ -227,8 +228,8 @@ export default function Landing() {
                   <div className="duplicate-reference">
                     <Copy size={16} strokeWidth={1.5} aria-hidden="true" />
                     <div>
-                      <span>First passing record 2</span>
-                      <code>person1@example.test</code>
+                      <span>First seen at record 2</span>
+                      <code>000001</code>
                     </div>
                   </div>
                 )}
@@ -266,7 +267,7 @@ export default function Landing() {
                 onValueChange={select}
                 options={[
                   { value: "pass", label: "Passing" },
-                  { value: "missing", label: "Missing name" },
+                  { value: "invalid", label: "Invalid email" },
                   { value: "duplicate", label: "Duplicate" },
                 ]}
                 fullWidth

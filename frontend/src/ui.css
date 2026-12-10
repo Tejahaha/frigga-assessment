@@ -367,21 +367,6 @@ main {
 .upload > p {
   font-size: var(--text-sm);
 }
-.template {
-  padding: 20px 0 14px;
-}
-.template span {
-  font-size: var(--text-xs);
-  display: block;
-  color: var(--text-secondary);
-  margin-bottom: 8px;
-}
-.template code {
-  font-size: var(--text-xs);
-  white-space: normal;
-  overflow-wrap: anywhere;
-  color: var(--foreground);
-}
 .upload > button {
   margin-left: -12px;
 }

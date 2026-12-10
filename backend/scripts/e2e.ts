@@ -117,22 +117,22 @@ try {
     rejected: Number(observed[2]),
   };
   const widths = [page.viewportSize()!.width];
-  await expect(page.locator(".results tbody tr")).toHaveCount(3);
-  await expect(page.locator(".results tbody")).toContainText(
-    "Already used by passing record 2.",
+  await expect(page.locator(".rejection-table tbody tr")).toHaveCount(3);
+  await expect(page.locator(".rejection-table tbody")).toContainText(
+    "Same as record 2 in every cell.",
   );
   expect(
-    await page.locator(".results tbody tr td:first-child").allTextContents(),
+    await page.locator(".rejection-table tbody tr td:first-child").allTextContents(),
   ).toEqual(["99", "100", "101"]);
-  await page.locator("#filter").selectOption("DUPLICATE_EMAIL");
-  await expect(page.locator(".results tbody tr")).toHaveCount(1);
+  await page.locator("#filter").selectOption("DUPLICATE_ROW");
+  await expect(page.locator(".rejection-table tbody tr")).toHaveCount(1);
   const downloadEvent = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download selected CSV" }).click();
   const dl = await downloadEvent;
   const downloadPath = path.resolve("evidence/passing.csv");
   await dl.saveAs(downloadPath);
   const actual = parse(readFileSync(downloadPath));
-  const source = parse(readFileSync("backend/fixtures/demo.csv"));
+  const source = parse(readFileSync("backend/fixtures/demo.csv"), { relax_column_count: true });
   expect(actual).toEqual(source.slice(0, 98));
   await page.getByRole("button", { name: "Download selected CSV" }).hover();
   expect(
@@ -153,6 +153,18 @@ try {
     ),
   ).toBe(true);
   await page.screenshot({ path: "evidence/mobile.png", fullPage: true });
+  // Column settings: recheck changes the rows and the download, and saves no new history.
+  await page.getByText("Columns (6)").click();
+  await page.getByRole("checkbox", { name: "contact_email unique" }).check();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: "evidence/columns-390.png", fullPage: true });
+  await page.getByRole("button", { name: "Recheck" }).click();
+  await expect(page.locator(".counts")).toHaveText("100Total20Passed80Rejected");
+  const rechecked = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download selected CSV" }).click();
+  await (await rechecked).saveAs("evidence/passing-unique.csv");
+  expect(parse(readFileSync("evidence/passing-unique.csv"))).toEqual(source.slice(0, 21));
+  expect(await repo.collection().countDocuments()).toBe(1);
   await page.reload();
   await expect(page.locator(".history tbody tr")).toHaveCount(1);
   await expect(page.locator(".import-step")).toHaveCount(0);

@@ -10,11 +10,12 @@ import {
   type DataColumn,
   type SortState,
 } from "./components/arc/sortable-data-table/sortable-data-table.js";
-import type { Result, Summary } from "../../backend/core/src/index.js";
+import type { CheckResult, ColumnOverride, Issue, Summary } from "../../backend/core/src/index.js";
+import ColumnPanel from "./ColumnPanel.js";
 import { downloadDemo } from "./download.js";
 import ImportPanel, { PENDING_CONSENT, type Run } from "./ImportPanel.js";
 import { ApiError } from "./api/client.js";
-import { createCheck } from "./features/checks/api.js";
+import { createCheck, previewCheck } from "./features/checks/api.js";
 import { useCheckHistory } from "./features/checks/useCheckHistory.js";
 import { appConfig } from "../../shared/app.config.js";
 
@@ -25,19 +26,31 @@ type IssueRow = { id: string; record: number; field: string; message: string };
 
 const issueColumns: DataColumn<IssueRow>[] = [
   { key: "record", label: "Record", numeric: true, width: 90 },
-  { key: "field", label: "Field", width: 120 },
+  { key: "field", label: "Column", width: 140 },
   { key: "message", label: "What to correct", sortable: false },
 ];
 
+const REASON_LABELS: Record<Issue["code"], string> = {
+  WRONG_COLUMN_COUNT: "Column count",
+  DUPLICATE_ROW: "Duplicate row",
+  REQUIRED: "Missing required value",
+  TYPE_CONFLICT: "Type conflict",
+  DUPLICATE_VALUE: "Repeated unique value",
+};
+
+const columnName = (result: CheckResult, position: number | null) =>
+  position === null ? "Whole row" : result.columns[position - 1].label;
+
 /** One row per issue (a record can have several), filtered by code and sorted. */
-function toIssueRows(result: Result | null, filter: string, sort: SortState): IssueRow[] {
-  const rows = (result?.rejected ?? [])
+function toIssueRows(result: CheckResult | null, filter: string, sort: SortState): IssueRow[] {
+  if (!result) return [];
+  const rows = result.rejected
     .filter((r) => !filter || r.issues.some((i) => i.code === filter))
     .flatMap((r) =>
       r.issues.map((issue, i) => ({
         id: `${r.record}-${i}`,
         record: r.record,
-        field: issue.field,
+        field: columnName(result, issue.position),
         message: issue.message,
       })),
     );
@@ -53,7 +66,7 @@ function toIssueRows(result: Result | null, filter: string, sort: SortState): Is
 }
 
 /** Screen-reader announcement (and visible "checking" text while busy). */
-function outcomeText(busy: boolean, error: string, result: Result | null) {
+function outcomeText(busy: boolean, error: string, result: CheckResult | null) {
   if (busy) return "Reading records and saving the summary.";
   if (error) return error;
   if (!result) return "";
@@ -66,7 +79,9 @@ function outcomeText(busy: boolean, error: string, result: Result | null) {
 
 export default function Checker() {
   const [file, setFile] = useState<File | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
+  const [result, setResult] = useState<CheckResult | null>(null);
+  const [rechecking, setRechecking] = useState(false);
+  const [importing, setImporting] = useState(false);
   // The uploaded bytes plus their outcome, kept in memory only for the final import/download step.
   const [run, setRun] = useState<Run | null>(null);
   const [busy, setBusy] = useState(false);
@@ -83,10 +98,13 @@ export default function Checker() {
   const fileVersion = useRef(0);
   // Blocks double submits even before React re-renders with busy=true.
   const pending = useRef(false);
+  // Only a fresh upload moves focus to the results; a recheck leaves the user where they are.
+  const focusResults = useRef(false);
 
   // After a successful check: collapse the picker and move focus to the results.
   useLayoutEffect(() => {
-    if (result?.exportStatus.allowed) {
+    if (focusResults.current && result?.exportStatus.allowed) {
+      focusResults.current = false;
       setPickerExpanded(false);
       resultHeading.current?.focus({ preventScroll: true });
     }
@@ -128,6 +146,7 @@ export default function Checker() {
       original = new Blob([await file.arrayBuffer()], { type: file.type || "text/csv" });
       const report = await createCheck(original, file.name);
       if (requestVersion === fileVersion.current) {
+        focusResults.current = true;
         setResult(report);
         setRun({ version: requestVersion, name: file.name, original, result: report });
         setPage(0);
@@ -140,12 +159,33 @@ export default function Checker() {
         setError("Connection failed. The outcome is unknown; check history before deliberately retrying.");
       else if (!original) setError("The file could not be read. Choose it again.");
       else setError(e instanceof Error ? e.message : "Check failed.");
-      // The file itself was rejected (unreadable, wrong template, over a limit): offer the original only.
+      // The file itself was rejected (unreadable, unsupported, over a limit): offer the original only.
       if (original && e instanceof ApiError && (e.status === 413 || e.status === 422))
         setRun({ version: requestVersion, name: file.name, original, failure: e.message });
     } finally {
       pending.current = false;
       setBusy(false);
+    }
+  }
+
+  async function recheck(overrides: ColumnOverride[]) {
+    if (!run?.result || pending.current) return;
+    pending.current = true;
+    setRechecking(true);
+    setError("");
+    try {
+      const report = await previewCheck(run.original, run.name, overrides);
+      if (run.version !== fileVersion.current) return;
+      setResult(report);
+      setRun({ ...run, result: report, overrides, revision: (run.revision ?? 0) + 1 });
+      setFilter("");
+      setPage(0);
+    } catch (e) {
+      if (run.version !== fileVersion.current) return;
+      setError(e instanceof ApiError ? e.message : "Recheck failed. Nothing was saved or changed; try again.");
+    } finally {
+      pending.current = false;
+      setRechecking(false);
     }
   }
 
@@ -171,13 +211,9 @@ export default function Checker() {
             open={pickerExpanded}
             onToggle={(event) => setPickerExpanded(event.currentTarget.open)}
           >
-            <summary>{file ? `Change file: ${file.name}` : "CSV template and file"}</summary>
+            <summary>{file ? `Change file: ${file.name}` : "CSV file"}</summary>
             <div className="file-control-body">
               <p>{appConfig.messages.clientFileSize(MAX_BYTES / 1_048_576, appConfig.csv.maxDataRecords)}</p>
-              <div className="template">
-                <span>Expected columns, in any order</span>
-                <code>name,email,department</code>
-              </div>
               <Button
                 variant="ghost"
                 onClick={() => downloadDemo().catch(() => setError("Demo download unavailable."))}
@@ -245,7 +281,24 @@ export default function Checker() {
           {result && (
             <>
               <ResultSummary result={result} />
-              {run?.result === result && <ImportPanel key={run.version} run={run} />}
+              {run?.result === result && (
+                <>
+                  <ColumnPanel
+                    key={run.version}
+                    columns={result.columns}
+                    applied={run.overrides ?? []}
+                    busy={rechecking}
+                    locked={importing}
+                    onRecheck={(overrides) => void recheck(overrides)}
+                  />
+                  <ImportPanel
+                    key={`${run.version}.${run.revision ?? 0}`}
+                    run={run}
+                    locked={rechecking}
+                    onBusyChange={setImporting}
+                  />
+                </>
+              )}
               {result.rejected.length > 0 && (
                 <>
                   <div className="table-tools">
@@ -259,10 +312,11 @@ export default function Checker() {
                       }}
                     >
                       <option value="">All reasons</option>
-                      <option value="REQUIRED">Missing field</option>
-                      <option value="EMAIL_FORMAT">Email format</option>
-                      <option value="DUPLICATE_EMAIL">Duplicate email</option>
-                      <option value="WRONG_COLUMN_COUNT">Column count</option>
+                      {Object.keys(result.errorCounts).map((code) => (
+                        <option key={code} value={code}>
+                          {REASON_LABELS[code as Issue["code"]]}
+                        </option>
+                      ))}
                     </select>
                   </div>
                   <IssueList
@@ -293,7 +347,7 @@ function EmptyState() {
       <h3>A place for every record</h3>
       <p>Choose your file to see passing records, exact issues, and a CSV ready for the next step.</p>
       <ol>
-        <li>Check name, email and department</li>
+        <li>Check every column in your file</li>
         <li>Find the records to correct</li>
         <li>Download only passing records</li>
       </ol>
@@ -303,7 +357,7 @@ function EmptyState() {
 }
 
 /** Counts, next-step advice, download button, and why export is blocked (if it is). */
-function ResultSummary({ result }: { result: Result }) {
+function ResultSummary({ result }: { result: CheckResult }) {
   const { total, passed, rejected } = result.counts;
   const reasons = result.exportStatus.reasons;
   const advice =
@@ -336,8 +390,8 @@ function ResultSummary({ result }: { result: Result }) {
           <p>Validation counts are unchanged. Values have not been rewritten. The cleaned CSV is unavailable.</p>
           <ul>
             {reasons.slice(0, 20).map((r) => (
-              <li key={r.record + r.field}>
-                Record {r.record}, {r.field}: formula-triggering prefix.
+              <li key={`${r.record}.${r.position}`}>
+                {r.record === 1 ? "Header" : `Record ${r.record}`}, {columnName(result, r.position)}: formula-triggering prefix.
               </li>
             ))}
           </ul>
@@ -424,7 +478,7 @@ function RecentChecks({ runs, error, onRefresh }: { runs: Summary[]; error: stri
                 <th>Total</th>
                 <th>Passed</th>
                 <th>Rejected</th>
-                <th>Template</th>
+                <th>Rules</th>
               </tr>
             </thead>
             <tbody>

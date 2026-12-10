@@ -7,18 +7,18 @@
   "errors": [
     {
       "record": 99,
-      "field": "name",
-      "code": "REQUIRED"
+      "position": null,
+      "code": "WRONG_COLUMN_COUNT"
     },
     {
       "record": 100,
-      "field": "email",
-      "code": "EMAIL_FORMAT"
+      "position": 3,
+      "code": "TYPE_CONFLICT"
     },
     {
       "record": 101,
-      "field": "email",
-      "code": "DUPLICATE_EMAIL",
+      "position": null,
+      "code": "DUPLICATE_ROW",
       "originalRecord": 2
     }
   ]
