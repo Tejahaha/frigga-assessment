@@ -198,6 +198,13 @@ try {
   expect(originalFile.name).toBe("demo.csv");
   await p.screenshot({ path: "evidence/import/results-1440.png", fullPage: true });
 
+  // BOM, CRLF, quoting and a missing final newline must survive: any re-serialization changes these bytes.
+  const exact = Buffer.from('﻿name,email,department\r\n"Zoë, ""Z""\r\nline",z@example.test, R \r\n00123,y@example.test,"D"');
+  await check({ name: "exact.csv", mimeType: "text/csv", buffer: exact });
+  await expect(p.locator(".import-step")).toContainText("Includes all 2 rows");
+  await original().check();
+  expect((await downloaded(() => downloadButton().click())).bytes.equals(exact)).toBe(true);
+
   // 5. A second upload resets the choice to Cleaned.
   await check({ name: "second.csv", mimeType: "text/csv", buffer: Buffer.from("name,email,department\nAda,ada@example.test,R\n") });
   await expect(cleaned()).toBeChecked();

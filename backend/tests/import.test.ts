@@ -133,6 +133,21 @@ test("session cookie is httpOnly and scoped to the API", async () => {
   assert.match(cookie, /Path=\/api/);
 });
 
+test("cleaned import writes number-like cells as raw strings", async () => {
+  const { calls, config } = stubGoogle();
+  const agent = request.agent(createApp(repo, () => {}, config));
+  await (await connect(agent)).callback("code=c1");
+  const file = Buffer.from("name,email,department\n00123,a@b.test,1e5\n12.50,b@b.test,TRUE\n");
+  assert.equal((await importRequest(agent, file, "cleaned", 2, "key-raw-00001")).status, 201);
+  const [write] = writes(calls);
+  assert.match(write.url, /valueInputOption=RAW$/);
+  assert.deepEqual(JSON.parse(write.body).values, [
+    ["name", "email", "department"],
+    ["00123", "a@b.test", "1e5"],
+    ["12.50", "b@b.test", "TRUE"],
+  ]);
+});
+
 test("imports: exact rows, RAW values, no partial success, no duplicate spreadsheets", async () => {
   const { calls, plan, config } = stubGoogle();
   const logs: object[] = [];
