@@ -15,6 +15,7 @@ playwright-report/
 # Private configuration; retain only safe examples.
 .env*
 !.env.example
+/client_secret_*.json
 *.pem
 *.key
 
@@ -23,6 +24,7 @@ playwright-report/
 .idea/
 .codex/
 .claude/
+/.logo-design/
 .playwright-mcp/
 .DS_Store
 Thumbs.db
