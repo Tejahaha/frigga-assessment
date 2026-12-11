@@ -1,5 +1,6 @@
 .button { position: relative; display: inline-flex; min-height: var(--control-height-md); align-items: center; justify-content: center; gap: var(--space-2); border: 1px solid transparent; border-radius: var(--radius-control); padding: 0 var(--space-4); font: inherit; font-size: var(--text-sm); font-weight: 500; line-height: var(--leading-body); white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; transition: color var(--duration-fast) var(--ease-standard), background var(--duration-fast) var(--ease-standard), border-color var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard); }
 .button:disabled { cursor: not-allowed; opacity: .52; }
+.button { max-inline-size: 100%; }
 .button[aria-busy="true"] { cursor: progress; }
 /* Anchors of floating layers never scale: Radix opens on pointerdown and would measure a shrunken trigger. */
 .button:is([aria-haspopup]:not([aria-haspopup="false"]), [data-state], [role="combobox"]) { transform: none !important; }
@@ -10,6 +11,15 @@
 .labelContent { display: inline-flex; flex: none; align-items: center; }
 .labelPhase { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); white-space: nowrap; }
 .labelPhase svg { flex: none; }
+.labelPhase svg.lucide { width: var(--icon-control, 16px); height: var(--icon-control, 16px); stroke-width: var(--icon-stroke, 1.75); }
+@media (max-width: 430px) {
+  .button { white-space: normal; overflow-wrap: anywhere; padding-block: 8px; }
+  .labelSlot { width: auto !important; max-inline-size: 100%; }
+  .labelContent, .labelPhase { min-width: 0; max-inline-size: 100%; }
+  .labelContent { flex: 0 1 auto; }
+  .labelPhase { display: inline; white-space: normal; }
+  .labelPhase > svg { display: inline; margin-inline: .2em; vertical-align: -.15em; }
+}
 .primary { color: var(--accent-foreground); background: var(--gradient-brand, var(--foreground)); border-color: transparent; }
 .secondary { color: var(--foreground); background: var(--surface); border-color: var(--border); }
 .ghost { color: var(--text-secondary); background: transparent; border-color: transparent; }

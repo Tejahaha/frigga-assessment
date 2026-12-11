@@ -20,7 +20,7 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
 const pressVariants: Variants = {
   pressed: (button: RefObject<HTMLButtonElement | null>) => {
     const width = button.current?.offsetWidth ?? 0;
-    return { scale: width > 220 ? .985 : width && width <= 48 ? .96 : .97, transition: { duration: motionTokens.duration.instant, ease: [...motionTokens.ease.standard] } };
+    return { scale: width > 220 ? .99 : .985, transition: { duration: motionTokens.duration.instant, ease: [...motionTokens.ease.standard] } };
   },
 };
 
@@ -102,16 +102,17 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       ref={setRefs}
       tabIndex={props.tabIndex ?? 0}
       className={classes}
+      data-variant={variant}
       disabled={disabled}
       aria-busy={loading || undefined}
       custom={buttonRef}
       variants={pressVariants}
       whileTap={reduceMotion || anchorsLayer || inert ? undefined : "pressed"}
-      transition={motionTokens.spring.snappy}
+      transition={{ duration: motionTokens.duration.fast, ease: [...motionTokens.ease.standard] }}
       {...props}
       // Loading keeps the button focusable (a disabled button would drop keyboard focus mid-action) and swallows presses instead.
       aria-disabled={loading || props["aria-disabled"] || undefined}
-      onClick={loading ? event => event.preventDefault() : onClick}
+      onClick={inert ? event => event.preventDefault() : onClick}
     >
       <AnimatePresence initial={false}>
         {loading ? <motion.span key="loader" className={styles.loader} aria-hidden="true" initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: .7 }} animate={{ opacity: 1, scale: 1 }} exit={reduceMotion ? fadeOut : { ...iconOut, scale: .8 }} transition={reduceMotion ? { duration: motionTokens.duration.instant } : iconEnter}><span className={styles.spinner} /></motion.span> : null}
