@@ -1,0 +1,296 @@
+/* Working pages share the theme's field, surface and overlay roles. */
+
+.app-page {
+  --line: var(--border);
+  --line-hover: var(--border-strong);
+  --stage: var(--surface-raised);
+  --stage-shadow: inset 0 0 0 1px var(--line);
+  --field: var(--background);
+  --pill: color-mix(in oklab, var(--foreground) 6%, transparent);
+  --pill-strong: color-mix(in oklab, var(--foreground) 11%, transparent);
+  --pill-active: color-mix(in oklab, var(--foreground) 14%, var(--surface));
+}
+
+/* ---------- Typography ---------- */
+.app-page :is(h1, h2, h3, h4) { font-family: var(--font-body); font-weight: 500; letter-spacing: -0.01em; }
+.app-page .checker-heading h1 { font-size: var(--text-4xl); letter-spacing: -0.019em; }
+.app-page .muted, .app-page .card-head p { color: var(--text-muted); font-size: 13px; font-weight: 500; }
+
+/* ---------- Cards ---------- */
+.app-page .app-card {
+  position: relative;
+  min-width: 0;
+  padding: clamp(16px, 2.25vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.app-page .card-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
+.app-page .card-head h2, .app-page .card-head h3 { font-size: 17px; line-height: 1.3; color: var(--foreground); }
+.app-page .card-head p { margin-top: 2px; }
+.app-page .card-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 10px; background: var(--pill); color: var(--text-secondary); }
+.app-page .step-number { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 9999px; background: var(--pill-strong); color: var(--foreground); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* The recessed canvas that holds data: counts, tables, previews, lists. */
+.app-page .stage { min-width: 0; padding: 16px; border-radius: 18px; background: var(--stage); box-shadow: var(--stage-shadow); }
+.app-page .stage-flush { padding: 0; overflow: hidden; }
+
+/* ---------- Controls ---------- */
+.app-page :is(input[type="text"], input[type="email"], input[type="password"], input[type="search"], input:not([type]), textarea, select) {
+  min-height: var(--control-height-md);
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-control);
+  color: var(--foreground);
+  font-size: max(var(--text-sm), var(--text-field-floor, 0px));
+  transition: border-color var(--duration-fast) var(--ease-standard);
+}
+.app-page :is(input, textarea, select):hover:not(:disabled) { border-color: var(--text-muted); }
+.app-page :is(input, textarea, select, button, a, summary, [tabindex]):focus-visible {
+  outline: var(--focus-outline-width) solid var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+}
+.app-page :is(input[type="text"], input[type="email"], input[type="password"], input[type="search"], input:not([type]), textarea) { padding: 10px 12px; background: var(--field); }
+/* Selects are pills one step lighter than whatever they sit on. Where the browser supports
+   appearance: base-select, the open list is styled too (a dark rounded panel with a checkmark);
+   elsewhere the native list just gets the same colours. */
+.app-page option { background-color: var(--surface-muted); color: var(--foreground); }
+@supports (appearance: base-select) {
+  .app-page select, .app-page select::picker(select) { appearance: base-select; }
+  .app-page select { display: inline-flex; align-items: center; gap: 8px; padding-right: 12px; }
+  .app-page select::picker-icon { color: var(--text-muted); transition: rotate .2s var(--ease-enter); }
+  .app-page select:open::picker-icon { rotate: 180deg; }
+  .app-page select::picker(select) {
+    margin-block: 6px; padding: 4px; min-width: anchor-size(width);
+    border: 1px solid var(--line-hover); border-radius: 14px; background: var(--surface-muted);
+    box-shadow: 0 16px 40px -12px rgb(0 0 0 / .75), inset 0 1px 0 color-mix(in oklab, var(--foreground) 6%, transparent);
+    opacity: 0; transform: translateY(-4px) scale(.98); transform-origin: top;
+    transition: opacity .15s var(--ease-enter), transform .15s var(--ease-enter), display .15s allow-discrete, overlay .15s allow-discrete;
+  }
+  .app-page select:open::picker(select) { opacity: 1; transform: none; }
+  @starting-style { .app-page select:open::picker(select) { opacity: 0; transform: translateY(-4px) scale(.98); } }
+  .app-page option { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 6px 10px; border-radius: 9px; background: transparent; color: var(--text-secondary); font-size: var(--text-sm); cursor: pointer; transition: background .12s var(--ease-enter), color .12s var(--ease-enter); }
+  .app-page option:hover, .app-page option:focus-visible { outline: none; background: var(--pill-strong); color: var(--foreground); }
+  .app-page option:checked { color: var(--foreground); font-weight: 600; }
+  .app-page option::checkmark { order: 1; margin-left: auto; color: var(--accent); }
+}
+/* Selects are pills one step lighter than whatever they sit on. */
+.app-page select { height: auto; padding: 8px 30px 8px 12px; line-height: 1.3; background-color: var(--surface-muted); cursor: pointer; }
+.app-page select::picker-icon { flex-shrink: 0; }
+.app-page :is(input, select, textarea):disabled { opacity: .55; cursor: not-allowed; }
+.app-page :is(input, textarea, select)[aria-invalid="true"] { border-color: color-mix(in oklab, var(--danger) 60%, transparent); }
+.app-page .error-text { color: var(--danger); font-weight: 500; }
+
+/* Buttons: secondary and ghost become pills on the stage colour; primary keeps its brand fill. */
+.app-page [data-variant="secondary"] { background: var(--surface-muted); border-color: var(--border-control); }
+.app-page [data-variant="secondary"]:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--pill-strong); border-color: var(--text-muted); box-shadow: none; }
+.app-page [data-variant][aria-disabled="true"]:not([aria-busy="true"]) { cursor: not-allowed; color: var(--text-muted); }
+
+/* Checkboxes read as switches; they stay real checkboxes for keyboards and screen readers. */
+.app-page input[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: var(--pill-strong);
+  cursor: pointer;
+  transition: background .2s var(--ease-enter), border-color .2s var(--ease-enter);
+}
+.app-page input[type="checkbox"]::after {
+  position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--text-secondary); content: "";
+  transition: transform .2s var(--ease-enter), background .2s var(--ease-enter);
+}
+.app-page input[type="checkbox"]:checked { background: var(--accent); border-color: transparent; }
+.app-page input[type="checkbox"]:checked::after { background: var(--accent-foreground); transform: translateX(14px); }
+
+/* ---------- Messages ---------- */
+.app-page .error { border: 1px solid color-mix(in oklab, var(--danger) 28%, transparent); border-radius: 14px; background: color-mix(in oklab, var(--danger) 7%, var(--stage)); }
+.app-page .notice, .app-page .file-notice { display: flex; gap: 10px; padding: 12px 14px; border: 1px solid color-mix(in oklab, var(--accent) 26%, transparent); border-radius: 14px; background: color-mix(in oklab, var(--accent-subtle) 40%, var(--stage)); color: var(--text-secondary); font-size: var(--text-sm); }
+.app-page .notice a { color: var(--accent-strong); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- Checker layout ---------- */
+.app-page .results { display: grid; gap: 16px; padding: 0; border: 0; border-radius: 0; background: none; }
+.app-page .file-controls summary { list-style: none; display: flex; align-items: center; gap: 8px; color: var(--text-secondary); }
+.app-page .file-controls summary::-webkit-details-marker { display: none; }
+.app-page .file-controls[open] summary { border-bottom-color: var(--line); }
+
+/* Drop zone: the native file input covers it, so clicking and dropping both work without script. */
+.app-page .dropzone {
+  position: relative; display: grid; justify-items: center; gap: 6px; margin-bottom: 14px; padding: 28px 16px;
+  border: 1px dashed var(--line-hover); border-radius: 18px; background: var(--stage); box-shadow: var(--stage-shadow);
+  text-align: center; transition: border-color .2s var(--ease-enter), background .2s var(--ease-enter);
+}
+.app-page .dropzone:hover, .app-page .dropzone[data-over] { border-color: var(--accent); background: color-mix(in oklab, var(--accent-subtle) 30%, var(--stage)); }
+.app-page .dropzone:focus-within { border-color: var(--accent); outline: var(--focus-outline-width) solid var(--focus-outline); outline-offset: var(--focus-outline-offset); }
+.app-page .dropzone svg { color: var(--text-secondary); transition: transform .2s var(--ease-enter); }
+.app-page .dropzone:hover svg, .app-page .dropzone[data-over] svg { transform: translateY(-2px); }
+.app-page .dropzone strong { color: var(--foreground); font-size: var(--text-sm); font-weight: 600; }
+.app-page .dropzone span { color: var(--text-muted); font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.app-page .upload .dropzone input[type="file"] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.app-page .upload form { padding-top: 0; border-top: 0; }
+.app-page .upload form > [data-variant] { width: 100%; }
+
+/* Counts sit on a stage, one tile each. */
+.app-page .counts { gap: 0; margin: 0 0 16px; padding: 4px 0; border: 0; border-radius: var(--radius-data-panel-compact); background: var(--surface-raised); }
+.app-page .counts > div { min-width: 0; padding: 10px clamp(8px, 2.8vw, 20px); }
+.app-page .counts > div + div { border-inline-start: 1px solid var(--border); }
+.app-page .counts strong { font: 500 clamp(22px, 6vw, 34px) / 1.12 var(--font-body); letter-spacing: -0.015em; }
+.app-page .counts span { font-weight: 500; color: var(--text-muted); }
+.app-page .advice { color: var(--foreground); font-size: var(--text-base); }
+.app-page .edited-note { margin-top: 12px; font-size: 13px; }
+
+/* Column rules: one row per column on the stage. */
+/* While a recheck runs, the rows dim so it is clear the counts are updating. */
+.app-page .column-rows { display: grid; margin: 0; padding: 0; list-style: none; }
+.app-page .column-rows label { font-size: 13px; color: var(--text-secondary); }
+
+/* Rejected rows */
+.app-page .table-tools { margin: 0 0 12px; }
+.app-page .rejection-table { border-radius: var(--radius-data-panel-compact); }
+.app-page .mobile-issues { padding: 0; border: 0; }
+.app-page .mobile-issues li { border-bottom-color: var(--line); }
+.app-page .mobile-issues li:last-child { border-bottom: 0; }
+.app-page .pagination { margin-top: 12px; }
+.app-page .contact-button { min-height: 30px; }
+
+/* Fixes */
+.app-page .checker-tool-body { margin: 0; padding: 0; border: 0; background: none; }
+.app-page .checker-preview-row { background: var(--pill); }
+
+/* Send or download */
+.app-page .source-option { border-color: var(--border-control); border-radius: var(--radius-data-panel-compact); background: var(--stage); transition: border-color var(--duration-feedback) var(--ease-enter), background var(--duration-feedback) var(--ease-enter); }
+.app-page .source-option:hover { border-color: var(--line-hover); }
+.app-page .source-option:has(input:checked) { border-color: var(--accent); background: color-mix(in oklab, var(--accent-subtle) 45%, var(--stage)); }
+.app-page .source-option input[type="radio"] { accent-color: var(--accent); }
+.app-page .xl-guide { border-color: var(--line); border-radius: 18px; background: var(--stage); box-shadow: var(--stage-shadow); }
+
+/* History */
+.app-page .history .table-scroll { padding: 0 16px; border-radius: 18px; background: var(--stage); box-shadow: var(--stage-shadow); }
+.app-page .history :is(th, td) { border-bottom-color: var(--line); }
+.app-page .history tbody tr:last-child td { border-bottom: 0; }
+.app-page .history tbody tr { transition: background .15s var(--ease-enter); }
+.app-page .history tbody tr:hover { background: var(--pill); }
+
+/* Dialogs rise in; exits are handled by the browser. */
+.app-page dialog[open] { border-color: var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow-overlay); animation: dialog-in var(--duration-overlay) var(--ease-enter); }
+.app-page dialog::backdrop { background: var(--overlay-scrim); backdrop-filter: none; }
+@keyframes dialog-in { from { opacity: 0; transform: translateY(4px); } }
+
+/* ---------- Sign-in and account ---------- */
+/* One centred card; sign-in and signup add the product pitch beside it on wide screens. */
+.app-page.auth-page { display: grid; justify-items: center; align-items: start; gap: 56px; padding-top: 40px; padding-bottom: 72px; }
+.app-page.auth-page.with-pitch { grid-template-columns: minmax(0, 440px) minmax(0, 420px); justify-content: center; align-items: center; }
+.app-page .auth-card { display: grid; gap: 20px; width: 100%; max-width: 420px; padding: 32px; }
+.app-page .auth-head { display: grid; gap: 6px; }
+.app-page .auth-head h1 { font-size: var(--text-2xl); letter-spacing: -0.02em; outline: none; }
+.app-page .auth-mark { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--stage); color: var(--accent); }
+.app-page .auth-card a { color: var(--accent-strong); text-underline-offset: 3px; }
+.app-page .auth-card a:hover { text-decoration: underline; }
+.app-page .auth-card form > [data-variant], .app-page .auth-card > [data-variant] { width: 100%; }
+.app-page .google-button { gap: 10px; background: var(--stage); }
+.app-page .auth-switch { color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
+.app-page .divider { display: flex; align-items: center; gap: 12px; color: var(--text-muted); font-size: 12px; }
+.app-page .divider::before, .app-page .divider::after { flex: 1; height: 1px; background: var(--line); content: ""; }
+
+.app-page .field { display: grid; gap: 6px; }
+.app-page .field-label { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.app-page .field-label label { color: var(--text-secondary); font-size: var(--text-sm); font-weight: 500; }
+.app-page .field-link { font-size: 13px; }
+.app-page .field-control { position: relative; }
+.app-page .field-control input { width: 100%; }
+.app-page .field-control:has(.reveal) input { padding-inline-end: 52px; }
+.app-page .reveal { position: absolute; top: 50%; inset-inline-end: 2px; display: grid; place-items: center; width: var(--control-height-md); height: var(--control-height-md); border-radius: var(--radius-control); color: var(--text-secondary); transform: translateY(-50%); transition: color var(--duration-fast), background var(--duration-fast); }
+.app-page .reveal svg { grid-area: 1 / 1; transition: opacity var(--duration-feedback); }
+.app-page .reveal[data-shown="false"] svg:last-child, .app-page .reveal[data-shown="true"] svg:first-child { opacity: 0; }
+.app-page .reveal:hover { background: var(--pill); color: var(--foreground); }
+.app-page .error-text, .app-page .field-hint { font-size: 12px; }
+.app-page .field-help { min-height: 1lh; font-size: var(--text-xs); line-height: 1.3; }
+.app-page .recovery-link { display: inline-flex; min-height: var(--control-height-md); align-items: center; text-decoration: underline; }
+.app-page .field-hint { color: var(--text-muted); }
+.app-page .field-hint span { display: inline-flex; align-items: center; gap: 6px; transition: color .2s var(--ease-enter); }
+.app-page .field-hint svg { opacity: .35; transition: opacity .2s var(--ease-enter); }
+.app-page .field-hint .met { color: var(--success); }
+.app-page .field-hint .met svg { opacity: 1; }
+
+.app-page .auth-done { display: grid; justify-items: center; gap: 10px; padding: 8px 0; text-align: center; color: var(--text-secondary); }
+.app-page .auth-done strong { color: var(--foreground); }
+.app-page .auth-done-icon { display: grid; place-items: center; width: 44px; height: 44px; margin-bottom: 4px; border-radius: var(--radius-control); background: color-mix(in oklab, var(--success) 14%, var(--stage)); color: var(--success); animation: done-in var(--duration-feedback) var(--ease-enter) both; }
+@keyframes done-in { from { opacity: 0; transform: scale(.85); } }
+
+.app-page .auth-pitch { display: grid; gap: 20px; max-width: 440px; }
+.app-page .auth-eyebrow { color: var(--accent); font-size: 13px; font-weight: 600; letter-spacing: .02em; }
+.app-page .auth-pitch h2 { font-size: clamp(26px, 2.6vw, 34px); line-height: 1.2; letter-spacing: -0.012em; color: var(--foreground); text-wrap: balance; }
+.app-page .auth-pitch ul { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.app-page .auth-pitch li { display: flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: var(--text-sm); }
+.app-page .auth-pitch li svg { flex: none; padding: 3px; box-sizing: content-box; border-radius: 9999px; background: color-mix(in oklab, var(--accent) 14%, transparent); color: var(--accent); }
+.app-page .auth-destinations { display: flex; gap: 8px; }
+.app-page .auth-destinations svg { box-sizing: content-box; padding: 9px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.app-page .auth-privacy { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 13px; }
+@media (max-width: 900px) {
+  .app-page.auth-page.with-pitch { grid-template-columns: minmax(0, 420px); }
+  .app-page .auth-pitch { display: none; }
+}
+@media (max-width: 520px) { .app-page .auth-card { padding: 22px; } }
+/* Fibers behind sign-in and signup: the hero layer's exact treatment, full width under the header. */
+.auth-stage { position: relative; isolation: isolate; }
+.auth-fibers { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; opacity: .6; }
+
+/* ---------- Account ---------- */
+.app-page.account-page { display: grid; max-width: 1040px; gap: clamp(16px, 3vw, 28px); padding-block: clamp(28px, 5vw, 64px) 80px; }
+.app-page .account-head h1 { font-size: clamp(var(--text-3xl), 4vw, var(--text-4xl)); letter-spacing: -.04em; outline: none; }
+.app-page .account-head p { margin-top: 6px; }
+.app-page .account-profile { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: clamp(16px, 3vw, 24px); }
+.app-page .avatar { display: grid; place-items: center; width: 52px; height: 52px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--surface-raised); color: var(--accent-strong); font-size: var(--text-xl); font-weight: 700; }
+.app-page .account-email { color: var(--foreground); font-size: var(--text-lg); font-weight: 700; overflow-wrap: anywhere; }
+.account-identity-details { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-block-start: 5px; font-size: var(--text-sm); }
+.app-page .badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border-radius: 9999px; background: var(--pill-strong); color: var(--text-secondary); font-size: 12px; font-weight: 500; }
+.app-page .badge.ok { background: color-mix(in oklab, var(--success) 15%, transparent); color: var(--success); }
+.app-page .badge.warn { background: color-mix(in oklab, var(--warning) 15%, transparent); color: var(--warning); }
+.account-checker-link { display: inline-flex; min-height: var(--control-height-md); align-items: center; gap: var(--space-2); color: var(--accent-strong); }
+.account-checker-link svg { flex: none; }
+.account-status { margin-block-start: var(--space-2); color: var(--text-secondary); }
+.app-page .account-sections { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+.app-page .account-section { display: grid; grid-column: 1 / -1; align-content: start; gap: 8px; padding: clamp(16px, 3vw, 24px); }
+.app-page .account-section .card-head { margin-bottom: 8px; }
+.app-page .account-section:is([data-section="google"], [data-section="sessions"]) { grid-column: auto; }
+.app-page .account-section [data-variant] { justify-self: start; }
+.app-page .account-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.app-page .account-section.danger { border-color: color-mix(in oklab, var(--danger) 22%, transparent); }
+.app-page .account-section.danger .card-icon { border-color: color-mix(in oklab, var(--danger) 30%, transparent); background: color-mix(in oklab, var(--danger) 10%, transparent); color: var(--danger); }
+.app-page .connections { display: grid; margin: 0; padding: 0; list-style: none; }
+.app-page .connections li { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 12px; border-top: 1px solid var(--line); }
+.app-page .connections li:first-child { border-top: 0; }
+.app-page .connection-logo { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.app-page .connection-name { display: grid; flex: 1; min-width: 0; color: var(--foreground); font-size: var(--text-sm); font-weight: 500; }
+.app-page .connection-name small { color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.app-page .connection-name small.on { color: var(--success); }
+.app-page .connections [data-variant] { color: var(--text-secondary); }
+.app-page .connections [data-variant]:hover:not(:disabled) { color: var(--danger); }
+.app-page .account-error { margin: 0; }
+@media (max-width: 720px) {
+  .app-page .account-sections { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .app-page .account-profile { grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; }
+  .account-checker-link { grid-column: 2; justify-self: start; }
+}
+@media (max-width: 600px) { .app-page .account-fields { grid-template-columns: minmax(0, 1fr); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .app-page .app-card, .app-page dialog[open], .app-page .auth-pitch, .app-page .auth-done-icon { animation: none; }
+  .app-page select::picker(select) { transition: none; }
+  .app-page *, .app-page *::before, .app-page *::after { transition-duration: .01ms !important; }
+}
+/* Empty state and history header */
+.app-page .empty { padding: 24px; }
+.app-page .empty h3 { color: var(--foreground); font-size: 17px; }
+.app-page .empty-steps { display: grid; gap: 10px; margin: 20px 0; padding: 0; list-style: none; line-height: 1.4; }
+.app-page .empty-steps li { display: flex; align-items: center; gap: 12px; color: var(--text-secondary); font-size: var(--text-sm); }
+.app-page .history-title { flex-wrap: wrap; }
+.app-page .history-title h2 { font-size: 17px; }
+.app-page .history-title p { margin-top: 2px; }
