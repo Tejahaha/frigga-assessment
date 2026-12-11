@@ -4,17 +4,19 @@
 // The panel is keyed by run in Checker, so every new upload remounts it and the
 // selection resets to Cleaned (or to nothing, when Cleaned is unavailable).
 // Google tokens stay on the server; this component only sees "connected: yes/no".
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "./components/arc/button/button.js";
 import { countUnsafeCells, exportCSV, exportRows } from "../../backend/core/src/export.js";
 import type { CheckResult, ColumnOverride } from "../../backend/core/src/index.js";
 import type { Operation } from "../../backend/core/src/operations.js";
 import { download } from "./download.js";
-import { ApiError } from "./api/client.js";
-import { getGoogleStatus, importToSheets } from "./features/import/api.js";
+import { ApiError, openConsent } from "./api/client.js";
+import { getGoogleStatus, importToSheets, retryImport } from "./features/import/api.js";
 import { appConfig } from "../../shared/app.config.js";
+import BrandIcon, { type Brand } from "./BrandIcon.js";
+const ExcelGuide = lazy(() => import("./ExcelGuide.js"));
 
-/** One checked (or rejected-as-a-whole) upload. `original` holds the exact uploaded bytes. */
+/** One checked upload. `original` holds the exact uploaded bytes. */
 export type Run = {
   version: number;
   /** Bumped by every recheck, so the choice and import key reset with the new rows. */
@@ -25,7 +27,7 @@ export type Run = {
   originalResult?: CheckResult;
   name: string;
   original: Blob;
-  result?: CheckResult;
+  result: CheckResult;
 };
 
 type Source = "cleaned" | "original";
@@ -37,15 +39,10 @@ const guides = {
     action: "Download for Excel",
     product: "Excel",
     help: "https://support.microsoft.com/en-us/excel/keeping-leading-zeros-and-large-numbers",
-    steps: [
-      "In Excel, use Data → From Text/CSV and select the downloaded file.",
-      "Set File Origin to UTF-8 and select the comma delimiter.",
-      "Choose Transform Data. Set ID, postal code and phone columns to Text, replacing any detected type.",
-      "Select Close & Load.",
-    ],
+    steps: [], // shown as pictures by ExcelGuide
   },
   airtable: {
-    action: "Import into Airtable",
+    action: "Download CSV for Airtable",
     product: "Airtable",
     help: "https://support.airtable.com/articles/9412806945-importing-third-party-data-into-airtable",
     steps: [
@@ -56,7 +53,7 @@ const guides = {
     ],
   },
   notion: {
-    action: "Import into Notion",
+    action: "Download CSV for Notion",
     product: "Notion",
     help: "https://www.notion.com/help/import-data-into-notion#csv",
     steps: [
@@ -73,24 +70,24 @@ type Status =
   | { kind: "idle" }
   | { kind: "connecting" }
   | { kind: "importing" }
-  | { kind: "done"; url: string; rows: number }
+  | { kind: "done"; url: string; rows: number; opened: boolean }
   | { kind: "canceled" }
   | { kind: "error"; message: string; retry: boolean };
 
 export const PENDING_CONSENT = "preflight-google-consent-pending";
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-export default function ImportPanel({ run, locked = false, onBusyChange }: {
+export default function ImportPanel({ run, locked = false, emailVerified, onBusyChange, onCleanedHandoff }: {
   run: Run;
   /** A recheck is replacing these rows: no action may start on them. */
   locked?: boolean;
+  emailVerified: boolean;
   onBusyChange?: (busy: boolean) => void;
+  onCleanedHandoff: () => void;
 }) {
   const result = run.result;
-  const cleanedProblem = !result
-    ? "The cleaned CSV is unavailable because the file could not be checked."
-    : result.exportStatus.reasons.some(({ code }) => code === "DATE_ORDER")
-      ? "Choose a date order in Columns and recheck to make a cleaned CSV."
+  const cleanedProblem = result.exportStatus.reasons.some(({ code }) => code === "DATE_ORDER")
+      ? "Choose a date order in Column rules to make a cleaned CSV."
       : result.counts.passed === 0
       ? "No rows passed the checks, so there is nothing to clean."
       : !result.exportStatus.allowed
@@ -98,26 +95,35 @@ export default function ImportPanel({ run, locked = false, onBusyChange }: {
         : "";
   const [source, setSource] = useState<Source | null>(cleanedProblem ? null : "cleaned");
   const [google, setGoogle] = useState<{ configured: boolean; connected: boolean } | null>(null);
+  const [googleError, setGoogleError] = useState(false);
+  const [googleRequest, setGoogleRequest] = useState(0);
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [confirming, setConfirming] = useState<Confirmation | null>(null);
   const [lastDownload, setLastDownload] = useState<{ target: DownloadTarget; count: number } | null>(null);
 
   const dialog = useRef<HTMLDialogElement>(null);
   const pending = useRef(false); // blocks a second click before React re-renders
-  const requestKey = useRef<string | null>(null); // one key per import; a retry reuses it
+  const requestKey = useRef<string | null>(null); // one Idempotency-Key per import; a retry reuses it
+  const failedJob = useRef<string | null>(null); // a failed import job keeps its spreadsheet; Retry requeues it
   const cancelConsent = useRef<(() => void) | null>(null);
+  const sheetTab = useRef<Window | null>(null); // opened on click; becomes the new sheet
   const mounted = useRef(true);
+  const guideTriggers = useRef<Partial<Record<DownloadTarget, HTMLButtonElement>>>({});
 
   useEffect(() => {
     mounted.current = true;
-    getGoogleStatus()
-      .then((body) => mounted.current && setGoogle(body))
-      .catch(() => mounted.current && setGoogle({ configured: false, connected: false }));
     return () => {
       mounted.current = false;
       cancelConsent.current?.();
     };
   }, []);
+  useEffect(() => {
+    let current = true;
+    getGoogleStatus()
+      .then((body) => { if (current) setGoogle(body); })
+      .catch(() => { if (current) setGoogleError(true); });
+    return () => { current = false; };
+  }, [googleRequest]);
 
   useEffect(() => {
     if (confirming) dialog.current?.showModal();
@@ -125,59 +131,85 @@ export default function ImportPanel({ run, locked = false, onBusyChange }: {
   }, [confirming]);
 
   const originalResult = run.originalResult ?? result;
-  const total = originalResult?.counts.total ?? 0;
-  const passed = result?.counts.passed ?? 0;
-  const flagged = originalResult?.counts.rejected ?? 0;
+  const total = originalResult.counts.total;
+  const passed = result.counts.passed;
+  const flagged = originalResult.counts.rejected;
   const rows = source === "cleaned" ? passed : total;
-  const unsafeCells = originalResult
-    ? countUnsafeCells([{ cells: originalResult.headers }, ...originalResult.passing, ...originalResult.rejected])
-    : 0;
+  const unsafeCells = useMemo(() => countUnsafeCells([{ cells: originalResult.headers }, ...originalResult.passing, ...originalResult.rejected]), [originalResult]);
   const busy = status.kind === "connecting" || status.kind === "importing";
   useEffect(() => {
     onBusyChange?.(busy);
     return () => onBusyChange?.(false);
   }, [busy, onBusyChange]);
-  const importProblem = !result
-    ? "Direct import is unavailable. You can still download the original file unchanged."
-    : google && !google.configured
+  const importProblem = google && !google.configured
       ? "Google Sheets import is not set up on this server. Download the selected CSV instead."
       : "";
 
   function choose(next: Source) {
     setSource(next);
     requestKey.current = null; // a different source is a different import
+    failedJob.current = null;
     setStatus({ kind: "idle" });
     setLastDownload(null);
   }
 
   function saveCsv(target: DownloadTarget) {
-    if (source === "cleaned" && result?.exportStatus.allowed) download(exportCSV(result), "preflight-passing.csv");
-    else if (source === "original") download(run.original, run.name);
+    const name = source === "cleaned" ? "preflight-passing.csv" : run.name;
+    if (source === "cleaned" && result.exportStatus.allowed) {
+      download(exportCSV(result), name);
+      onCleanedHandoff();
+    }
+    else if (source === "original") download(run.original, name);
     else return;
     setLastDownload((previous) => ({ target, count: (previous?.count ?? 0) + 1 }));
   }
 
   function downloadSelected(target: DownloadTarget) {
-    if (source === "original" && (unsafeCells > 0 || !result))
+    if (!source || locked || pending.current) return;
+    if (source === "original" && unsafeCells > 0)
       setConfirming({ kind: "download", target });
     else saveCsv(target);
   }
 
-  /** Must run inside the click handler: browsers only allow pop-ups opened by a user gesture. */
+  /**
+   * Must run inside the click handler: browsers only open a tab during a user gesture.
+   * That one tab is where Google sign-in happens (when needed) and where the new sheet opens,
+   * so the user never has to click a second link.
+   */
   function beginImport() {
     setConfirming(null);
-    if (pending.current || !source || !result || !google?.configured) return;
+    if (pending.current || locked || !emailVerified || !source || !google?.configured) return;
     pending.current = true;
-    let popup: Window | null = null;
-    if (!google.connected) {
-      popup = window.open(appConfig.apiRoutes.googleStart, "preflight-google", "popup,width=520,height=680");
-      if (!popup) {
-        pending.current = false;
-        setStatus({ kind: "error", retry: false, message: "Your browser blocked the Google sign-in window. Allow pop-ups for this site, then import again." });
-        return;
-      }
+    const tab = window.open("about:blank", "_blank");
+    if (!tab) {
+      pending.current = false;
+      setStatus({ kind: "error", retry: false, message: "Your browser blocked the new tab. Allow pop-ups for this site, then try again." });
+      return;
     }
-    void runImport(source, popup);
+    tab.document.title = "Creating your Google Sheet…";
+    tab.document.body.innerHTML = '<p style="font:16px system-ui;margin:3rem;text-align:center">Creating your Google Sheet: it opens in this tab.</p>';
+    sheetTab.current = tab;
+    void runImport(source, google.connected ? null : tab);
+  }
+
+  /**
+   * Sends the sheet tab to `url`, or closes it. Covers both the tab we still hold and the consent page.
+   * Returns whether there was a tab. After Google sign-in the handle reads as closed even though the
+   * tab is open (opener policy), so "closed" cannot be trusted; the fallback link covers a closed tab.
+   */
+  function finishTab(url: string | null): boolean {
+    const tab = sheetTab.current;
+    sheetTab.current = null;
+    const channel = new BroadcastChannel("preflight-google");
+    channel.postMessage(url ? { open: url } : "close");
+    channel.close();
+    try {
+      if (url) tab?.location.replace(url);
+      else tab?.close();
+    } catch {
+      // After Google sign-in the handle can be cut off; the consent page handles the message instead.
+    }
+    return !!tab;
   }
 
   async function runImport(chosen: Source, popup: Window | null) {
@@ -185,11 +217,23 @@ export default function ImportPanel({ run, locked = false, onBusyChange }: {
       if (popup) {
         setStatus({ kind: "connecting" });
         sessionStorage.setItem(PENDING_CONSENT, "1"); // a flag only, never rows or tokens
-        const outcome = await waitForConsent(popup);
+        const consent = waitForConsent(popup);
+        try {
+          await openConsent(appConfig.apiRoutes.googleAuthorize, popup);
+        } catch (error) {
+          cancelConsent.current?.();
+          await consent;
+          sessionStorage.removeItem(PENDING_CONSENT);
+          finishTab(null);
+          if (mounted.current) setStatus({ kind: "error", retry: false, message: error instanceof ApiError ? error.message : "Google sign-in could not start." });
+          return;
+        }
+        const outcome = await consent;
         sessionStorage.removeItem(PENDING_CONSENT);
         // A new upload or Remove unmounts this panel: that run is gone, so send nothing.
         if (!mounted.current) return;
         if (outcome !== "connected") {
+          finishTab(null);
           setStatus(
             outcome === "canceled"
               ? { kind: "canceled" }
@@ -204,21 +248,27 @@ export default function ImportPanel({ run, locked = false, onBusyChange }: {
       const form = new FormData();
       form.append("source", chosen);
       form.append("expectedRows", String(chosen === "cleaned" ? passed : total));
-      form.append("requestKey", requestKey.current);
       if (run.overrides?.length) form.append("overrides", JSON.stringify(run.overrides));
       form.append("file", run.original, run.name);
       try {
-        const body = await importToSheets(form, chosen === "cleaned" && result
+        const body = failedJob.current ? await retryImport(failedJob.current) : await importToSheets(form, requestKey.current, chosen === "cleaned"
           ? { rows: exportRows(result), operations: run.operations ?? [] }
           : undefined);
+        failedJob.current = null;
+        const url = String(body.spreadsheetUrl);
+        const opened = /^https:\/\//.test(url) && finishTab(url);
         if (!mounted.current) return;
-        setStatus({ kind: "done", url: String(body.spreadsheetUrl), rows: Number(body.rows) });
+        setStatus({ kind: "done", url, rows: Number(body.rows), opened });
+        if (chosen === "cleaned") onCleanedHandoff();
         return;
       } catch (error) {
+        finishTab(null);
         if (!mounted.current) return;
         if (error instanceof ApiError) {
           if (error.status === 401) setGoogle({ configured: true, connected: false });
           const created = !!error.details && "spreadsheetCreated" in error.details && error.details.spreadsheetCreated === true;
+          const jobId = error.details && "jobId" in error.details ? String(error.details.jobId) : null;
+          failedJob.current = created || error.code === "GOOGLE_AUTH_REQUIRED" ? jobId : null;
           if (!created && error.status !== 401) requestKey.current = null;
           setStatus({ kind: "error", retry: created || error.status === 401, message: error.message });
         } else {
@@ -249,10 +299,13 @@ export default function ImportPanel({ run, locked = false, onBusyChange }: {
   const sourceLabel = source === "cleaned" ? "Cleaned CSV (recommended)" : "Original CSV";
   const guide = lastDownload && lastDownload.target !== "csv" ? guides[lastDownload.target] : null;
   const downloadDisabled = !source || busy || locked;
+  function closeGuide() {
+    if (lastDownload) guideTriggers.current[lastDownload.target]?.focus();
+    setLastDownload(null);
+  }
 
   return (
-    <section className="import-step mt-2 mb-6 border-t border-app-border pt-6" aria-labelledby="import-title">
-      <h3 id="import-title">Send or download</h3>
+    <section className="import-step mb-6" aria-label="Send or download">
       <fieldset className="source-choice m-0 mb-4 grid min-w-0 gap-2 border-0 p-0" disabled={busy}>
         <legend>Which CSV?</legend>
         <label className="source-option flex cursor-pointer items-start gap-3 rounded-[12px] border border-app-border px-4 py-[14px] text-[length:var(--text-sm)]">
@@ -282,60 +335,66 @@ export default function ImportPanel({ run, locked = false, onBusyChange }: {
           <span>
             <strong>Original CSV</strong>
             <span>
-              {result
-                ? `Includes all ${plural(total, "row")}, including ${plural(flagged, "flagged row")}.`
-                : "The file you uploaded, unchanged. It has not been checked."}
+              Includes all {plural(total, "row")}, including {plural(flagged, "flagged row")}.
             </span>
           </span>
         </label>
       </fieldset>
-      {cleanedProblem && !source && (
-        <p className="notice">Cleaned CSV is unavailable. To continue with every row, select Original CSV yourself.</p>
-      )}
-      {source === "original" && (unsafeCells > 0 || !result) && (
+      {source === "original" && unsafeCells > 0 && (
         <p className="notice">
-          {result ? `${plural(unsafeCells, "cell")} could run as spreadsheet formulas.` : "This file could not be checked."} The original is not
+          {plural(unsafeCells, "cell")} could run as spreadsheet formulas. The original is not
           sanitized; if you open it in a spreadsheet, import every column as text.
         </p>
       )}
-      <div className="mb-4 grid grid-cols-2 gap-2 max-[520px]:grid-cols-1">
+      <p className="export-caveat muted">Passing validation helps prepare the CSV. The destination may apply its own rules.</p>
+      <div className="export-actions">
+        <Button variant="primary" onClick={() => downloadSelected("csv")} disabled={downloadDisabled}>
+          Download CSV
+        </Button>
         <Button
-          variant="primary"
-          className="w-full"
+          variant="secondary"
+          aria-haspopup="dialog"
           onClick={() => setConfirming({ kind: "import" })}
-          disabled={!source || !result || !google?.configured || busy || locked || status.kind === "done"}
+          aria-disabled={busy || status.kind === "done"}
+          aria-busy={busy}
+          disabled={!source || !emailVerified || !google?.configured || locked}
         >
-          <img src="/destination-file.svg" alt="" width={16} height={16} />
+          <BrandIcon brand="sheets" />
           {status.kind === "importing" ? "Importing…" : "Create Google Sheet"}
         </Button>
+      </div>
+      {importProblem && <p className="muted">{importProblem}</p>}
+      {!emailVerified && <p className="muted">Verify your email to create a Sheet. <a className="text-app-primary-strong underline" href="/account#verify-title" target="_blank" rel="noreferrer">Open account settings</a></p>}
+      {googleError ? <p className="muted">Google Sheets availability couldn’t be checked. <button className="inline-action" type="button" onClick={() => {
+        setGoogleError(false);
+        setGoogleRequest((request) => request + 1);
+      }}>Retry status check</button></p> : !google && <p role="status" className="muted">Checking Google Sheets availability…</p>}
+      <ImportStatus status={status} onCancel={() => cancelConsent.current?.()} onRetry={beginImport} />
+      <div className="export-guides" role="group" aria-label="Download and view destination instructions">
         {guidedTargets.map((target) => (
-          <Button key={target} className="w-full" variant="secondary" onClick={() => downloadSelected(target)} disabled={downloadDisabled}>
-            <img src="/destination-file.svg" alt="" width={16} height={16} />
+          <Button key={target} ref={(element) => { if (element) guideTriggers.current[target] = element; }}
+            variant="secondary" onClick={() => downloadSelected(target)} disabled={downloadDisabled}>
+            <BrandIcon brand={target satisfies Brand} />
             {guides[target].action}
           </Button>
         ))}
       </div>
-      <Button variant="ghost" onClick={() => downloadSelected("csv")} disabled={downloadDisabled}>
-        Download CSV
-      </Button>
       <div role="status" aria-live="polite" aria-atomic="true" className="mt-3 text-sm">
         {lastDownload && <p key={lastDownload.count}>CSV downloaded{guide ? ` for ${guide.product}` : ""}</p>}
       </div>
-      {guide && (
+      {guide?.product === "Excel" && <Suspense fallback={<p role="status">Loading Excel instructions…</p>}>
+        <ExcelGuide fileName={source === "original" ? run.name : "preflight-passing.csv"} onClose={closeGuide} />
+      </Suspense>}
+      {guide && guide.product !== "Excel" && (
         <section aria-labelledby="destination-help" className="mt-3 rounded-app-control border border-app-border bg-app-surface-raised p-4 text-sm">
           <h4 id="destination-help" className="font-medium">Continue in {guide.product}</h4>
           <ol className="mt-2 list-decimal space-y-1 pl-5">
             {guide.steps.map((step) => <li key={step}>{step}</li>)}
           </ol>
           <a href={guide.help} target="_blank" rel="noreferrer" className="mt-3 inline-block underline">Official {guide.product} instructions</a>
+          <div><Button variant="ghost" onClick={closeGuide}>Close guide</Button></div>
         </section>
       )}
-      {importProblem && <p className="muted">{importProblem}</p>}
-      <ImportStatus
-        status={status}
-        onCancel={() => cancelConsent.current?.()}
-        onRetry={beginImport}
-      />
 
       <dialog ref={dialog} className="confirm-dialog max-w-[min(480px,calc(100vw-32px))] rounded-[20px] border border-app-border bg-app-surface p-7 text-app-text shadow-[var(--inspection-shadow)]" onClose={() => setConfirming(null)} aria-labelledby="confirm-title">
         {confirming?.kind === "import" && (
@@ -374,9 +433,7 @@ export default function ImportPanel({ run, locked = false, onBusyChange }: {
           <>
             <h3 id="confirm-title">Download the unsanitized original?</h3>
             <p className="warning">
-              {result
-                ? `${plural(unsafeCells, "cell")} start with =, +, -, @ or a control character and could run as spreadsheet formulas.`
-                : "This file could not be checked, so it may contain cells that run as spreadsheet formulas."}{" "}
+              {plural(unsafeCells, "cell")} start with =, +, -, @ or a control character and could run as spreadsheet formulas.{" "}
               The original has not been sanitized. If you open it in a spreadsheet, import every column as text.
             </p>
             <div className="import-actions mb-4 flex flex-wrap gap-3">
@@ -427,10 +484,13 @@ function ImportStatus({ status, onCancel, onRetry }: { status: Status; onCancel:
       {status.kind === "canceled" && <p>Google sign-in was canceled. Nothing was imported. Download still works.</p>}
       {status.kind === "done" && (
         <>
-          <p>All {plural(status.rows, "data row")} and the header were written to a new Google Sheet.</p>
-          {/^https?:\/\//.test(status.url) && (
-            <a className="open-sheet font-medium text-app-primary-strong" href={status.url} target="_blank" rel="noopener noreferrer">
-              Open Google Sheet
+          <p className="flex items-center gap-2">
+            <BrandIcon brand="sheets" />
+            {status.opened ? "Your new Google Sheet opened in another tab" : "Your new Google Sheet is ready"}: {plural(status.rows, "data row")} plus the header.
+          </p>
+          {/^https:\/\//.test(status.url) && (
+            <a className="open-sheet text-sm text-app-primary-strong underline" href={status.url} target="_blank" rel="noopener noreferrer">
+              {status.opened ? "Tab closed? Open it again" : "Open Google Sheet"}
             </a>
           )}
         </>

@@ -1,0 +1,226 @@
+# Response shapes of the CSV rules (backend/core). Request schemas and paths are generated from Zod
+# by backend/src/modules/docs/openapi.ts; this file supplies the result components it references.
+components:
+  schemas:
+    Evaluation:
+      type: object
+      required: [model, metric, eligibleRows, excludedRows, baselineFeatures, candidate, dropped, warnings, baseline, enhanced, verdict, folds]
+      properties:
+        model: { enum: [Ridge regression, L2 logistic regression] }
+        metric: { enum: [Mean absolute error, Balanced accuracy] }
+        eligibleRows: { type: integer, minimum: 50 }
+        excludedRows:
+          type: object
+          required: [rejected, unusableTarget]
+          properties:
+            rejected: { type: integer, minimum: 0 }
+            unusableTarget: { type: integer, minimum: 0 }
+        baselineFeatures: { type: array, items: { type: integer, minimum: 1 } }
+        candidate: { type: integer, minimum: 1 }
+        dropped:
+          type: array
+          items:
+            type: object
+            required: [position, reason]
+            properties:
+              position: { type: integer, minimum: 1 }
+              reason: { type: string }
+        warnings: { type: array, items: { type: string } }
+        baseline: { type: number }
+        enhanced: { type: number }
+        verdict: { enum: [improved, worse, no clear difference] }
+        folds:
+          type: array
+          minItems: 5
+          maxItems: 5
+          items:
+            type: object
+            required: [rows, baseline, enhanced, improvement]
+            properties:
+              rows: { type: integer, minimum: 1 }
+              baseline: { type: number }
+              enhanced: { type: number }
+              improvement: { type: number }
+    GmailStatus:
+      type: object
+      required: [enabled, sender]
+      properties:
+        enabled: { type: boolean }
+        sender: { type: [string, "null"] }
+    GmailReceipt:
+      type: object
+      required: [messageId]
+      properties:
+        messageId: { type: string, minLength: 1 }
+    GmailDisconnect:
+      type: object
+      required: [disconnected, revoked]
+      properties:
+        disconnected: { const: true }
+        revoked: { type: boolean }
+    Counts:
+      type: object
+      additionalProperties: false
+      required: [total, passed, rejected]
+      properties:
+        total: { type: integer, minimum: 0 }
+        passed: { type: integer, minimum: 0 }
+        rejected: { type: integer, minimum: 0 }
+    Summary:
+      type: object
+      required: [id, createdAt, templateVersion, counts, errorCounts]
+      properties:
+        id: { type: string }
+        createdAt: { type: string, format: date-time }
+        templateVersion: { type: string, enum: ["1", "2"], description: Version of the checking rules. 1 is the retired fixed template. }
+        counts: { $ref: "#/components/schemas/Counts" }
+        errorCounts:
+          type: object
+          additionalProperties: { type: integer, minimum: 0 }
+          description: Number of records with each code, counted once per code per record
+      example:
+        {
+          id: 675000000000000000000001,
+          createdAt: "2026-12-09T12:00:00.000Z",
+          templateVersion: "2",
+          counts: { total: 100, passed: 97, rejected: 3 },
+          errorCounts: { WRONG_COLUMN_COUNT: 1, TYPE_CONFLICT: 1, DUPLICATE_ROW: 1 },
+        }
+    Row:
+      type: object
+      required: [record, cells]
+      properties:
+        record:
+          {
+            type: integer,
+            minimum: 2,
+            description: Logical CSV record number; header is 1,
+          }
+        cells:
+          {
+            type: array,
+            items: { type: string },
+            description: Original untrimmed values in header order,
+          }
+    ColumnType: { type: string, enum: [text, number, date, email] }
+    ColumnOverride:
+      type: object
+      required: [position]
+      properties:
+        position: { type: integer, minimum: 1 }
+        type: { $ref: "#/components/schemas/ColumnType" }
+        required: { type: boolean }
+        unique: { type: boolean }
+        dateOrder: { type: string, enum: [DMY, MDY] }
+    Column:
+      type: object
+      required: [position, originalLabel, label, type, inferredType, evidence, nonBlank, blank, required, unique, needsDateOrder]
+      properties:
+        position: { type: integer, minimum: 1 }
+        originalLabel: { type: string }
+        label: { type: string }
+        type: { $ref: "#/components/schemas/ColumnType" }
+        inferredType: { $ref: "#/components/schemas/ColumnType" }
+        evidence: { type: integer, minimum: 0, description: Non-blank cells matching type }
+        nonBlank: { type: integer, minimum: 0 }
+        blank: { type: integer, minimum: 0 }
+        required: { type: boolean }
+        unique: { type: boolean }
+        dateOrder: { type: string, enum: [DMY, MDY] }
+        needsDateOrder: { type: boolean }
+    Issue:
+      type: object
+      required: [position, code, message]
+      properties:
+        position: { type: [integer, "null"], minimum: 1, description: Column position; null for a whole-row problem }
+        code:
+          {
+            type: string,
+            enum: [WRONG_COLUMN_COUNT, DUPLICATE_ROW, REQUIRED, TYPE_CONFLICT, DUPLICATE_VALUE, INVALID_OPERAND],
+          }
+        message: { type: string }
+        expected: { $ref: "#/components/schemas/ColumnType" }
+        originalRecord: { type: integer, minimum: 2 }
+    CheckResult:
+      type: object
+      required: [templateVersion, counts, errorCounts, headers, columns, passing, rejected, notices, exportStatus]
+      properties:
+        templateVersion: { type: string, const: "2" }
+        notices: { type: array, items: { type: string }, description: What the reader handled for the user, such as another delimiter or a stray quote }
+        counts: { $ref: "#/components/schemas/Counts" }
+        errorCounts: { type: object, additionalProperties: { type: integer, minimum: 0 } }
+        headers: { type: array, minItems: 1, items: { type: string }, description: Header cells exactly as uploaded }
+        columns: { type: array, minItems: 1, items: { $ref: "#/components/schemas/Column" } }
+        passing: { type: array, items: { $ref: "#/components/schemas/Row" } }
+        rejected:
+          type: array
+          items:
+            allOf:
+              - { $ref: "#/components/schemas/Row" }
+              - type: object
+                required: [issues]
+                properties:
+                  issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        exportStatus:
+          type: object
+          required: [allowed, reasons]
+          properties:
+            allowed: { type: boolean }
+            reasons:
+              type: array
+              items:
+                type: object
+                required: [record, position, code]
+                properties:
+                  record: { type: integer, minimum: 1, description: 1 is the header }
+                  position: { type: integer, minimum: 1 }
+                  code: { type: string, enum: [FORMULA_PREFIX, DATE_ORDER] }
+    CheckResponse:
+      allOf:
+        - { $ref: "#/components/schemas/CheckResult" }
+        - type: object
+          required: [saved]
+          properties:
+            saved:
+              oneOf:
+                - { $ref: "#/components/schemas/Summary" }
+                - { type: "null" }
+    PreviewResult:
+      allOf:
+        - { $ref: "#/components/schemas/CheckResult" }
+        - type: object
+          required: [effects, removed]
+          properties:
+            removed: { type: array, items: { type: integer, minimum: 2 }, description: Original record numbers removed by applied operations }
+            effects:
+              type: array
+              items:
+                type: object
+                required: [affectedRows, examples]
+                properties:
+                  affectedRows: { type: integer, minimum: 0 }
+                  examples:
+                    type: array
+                    maxItems: 5
+                    items:
+                      type: object
+                      required: [record, before, after]
+                      properties:
+                        record: { type: integer, minimum: 2 }
+                        before: { type: array, items: { type: string } }
+                        after: { type: array, items: { type: string } }
+    Error:
+      type: object
+      required: [success, error]
+      properties:
+        success: { const: false }
+        error:
+          type: object
+          required: [code, message, requestId]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            requestId: { type: string }
+            details:
+              type: object
+              description: Field errors, retry hints, or import state such as { spreadsheetCreated true }.

@@ -7,7 +7,8 @@ import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { parse } from "csv-parse/sync";
-import { isolatedMongo, testDatabase } from "./mongo.js";
+import { isolatedReplSet, openDb, signInBrowser, testDatabase } from "./mongo.js";
+import { appConfig } from "../../shared/app.config.js";
 
 mkdirSync("evidence/import", { recursive: true });
 const demo = readFileSync("backend/fixtures/demo.csv");
@@ -27,7 +28,7 @@ const stub = createServer((req, res) => {
       res.writeHead(status, { "Content-Type": "application/json" });
       res.end(JSON.stringify(value));
     };
-    if (url.pathname === "/auth" || url.pathname === "/gmail/auth") {
+    if (url.pathname === "/auth") {
       if (plan.consent === "hold") return void res.end("<p>Consent screen (held)</p>");
       const back = new URL(url.searchParams.get("redirect_uri")!);
       back.searchParams.set("state", url.searchParams.get("state")!);
@@ -36,15 +37,16 @@ const stub = createServer((req, res) => {
       res.writeHead(302, { Location: back.toString() });
       return void res.end();
     }
+    // One token endpoint for both permissions, as at Google; the client id tells them apart.
+    if (url.pathname === "/token" && new URLSearchParams(body).get("client_id") === "stub-gmail-client")
+      return json(200, { access_token: "stub-gmail-access", refresh_token: "stub-gmail-refresh", scope: "openid email https://www.googleapis.com/auth/gmail.send" });
     if (url.pathname === "/token")
       return json(200, { access_token: "stub-token", expires_in: 3600, scope: "https://www.googleapis.com/auth/drive.file" });
-    if (url.pathname === "/gmail/token")
-      return json(200, { access_token: "stub-gmail-access", refresh_token: "stub-gmail-refresh", scope: "openid email https://www.googleapis.com/auth/gmail.send" });
-    if (url.pathname === "/gmail/profile")
+    if (url.pathname === "/userinfo")
       return json(200, { email: "stub-sender@example.test", email_verified: true });
     if (url.pathname === "/gmail/send")
       return json(200, { id: "stub-message" });
-    if (url.pathname === "/gmail/revoke")
+    if (url.pathname === "/revoke")
       return json(200, {});
     if (url.pathname === "/sheets/v4/spreadsheets") {
       const id = `stub-sheet-${creates().length}`;
@@ -68,12 +70,16 @@ const writes = () => calls.filter((c) => c.method === "PUT");
 const lastValues = () => JSON.parse(writes().at(-1)!.body).values as string[][];
 
 // ---- App servers: one with Google configured (stubbed), one without ----
-const mongo = await isolatedMongo();
+const mongo = await isolatedReplSet();
 const db = testDatabase("csv_preflight_test_import_" + Date.now());
 const servers: ChildProcess[] = [];
 let transcript = "";
 async function startApp(port: number, google: boolean) {
-  const env: NodeJS.ProcessEnv = { ...process.env, MONGO_URI: mongo.getUri(), MONGO_DB: db, PORT: String(port) };
+  const url = `http://127.0.0.1:${port}`;
+  const env: NodeJS.ProcessEnv = {
+    ...process.env, NODE_ENV: "development", MONGO_URI: mongo.getUri(), MONGO_DB: db, PORT: String(port), APP_ORIGIN: url,
+    JWT_SECRET: "import-e2e-jwt-secret-long-enough-1234", TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 111).toString("base64url"), UPLOAD_BURST: "200",
+  };
   delete env.GOOGLE_CLIENT_ID;
   delete env.GOOGLE_CLIENT_SECRET;
   delete env.GMAIL_SEND_ENABLED;
@@ -81,18 +87,15 @@ async function startApp(port: number, google: boolean) {
     Object.assign(env, { GOOGLE_CLIENT_ID: "stub-client", GOOGLE_CLIENT_SECRET: "stub-secret", GOOGLE_TEST_STUB_ORIGIN: stubOrigin });
   if (google)
     Object.assign(env, {
-      NODE_ENV: "test", GMAIL_SEND_ENABLED: "true", GMAIL_CLIENT_ID: "stub-gmail-client",
-      GMAIL_CLIENT_SECRET: "stub-gmail-secret", GMAIL_TOKEN_KEY: Buffer.alloc(32, 111).toString("base64url"),
-      GMAIL_TEST_STUB_ORIGIN: stubOrigin,
+      NODE_ENV: "test", GMAIL_SEND_ENABLED: "true", GMAIL_CLIENT_ID: "stub-gmail-client", GMAIL_CLIENT_SECRET: "stub-gmail-secret",
     });
   const child = spawn(process.execPath, ["dist/backend/src/main.js"], { env, stdio: ["ignore", "pipe", "pipe"] });
   child.stdout?.on("data", (b) => (transcript += b));
   child.stderr?.on("data", (b) => (transcript += b));
   servers.push(child);
-  const url = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 50; i++) {
     try {
-      if ((await fetch(url + "/api/health")).ok) return url;
+      if ((await fetch(url + "/health")).ok) return url;
     } catch {
       /* starting */
     }
@@ -109,20 +112,26 @@ try {
   const app = await startApp(3191, true);
   const plain = await startApp(3192, false);
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
+  // The new sheet opens in its own tab: answer it locally instead of reaching Google.
+  await context.route("https://docs.google.com/**", (route) => route.fulfill({ body: "Sheet stub" }));
+  const sheetTabs: string[] = [];
+  context.on("page", (tab) => tab.on("framenavigated", (frame) => {
+    if (frame === tab.mainFrame() && frame.url().startsWith("https://docs.google.com/")) sheetTabs.push(frame.url());
+  }));
   page = await context.newPage();
   const p = page;
   const errors: string[] = [];
   p.on("pageerror", (e) => errors.push(e.message));
   let importPosts = 0;
   p.on("request", (r) => {
-    if (r.method() === "POST" && r.url().endsWith("/api/imports")) importPosts++;
+    if (r.method() === "POST" && r.url().endsWith("/api/v1/imports")) importPosts++;
   });
 
   const cleaned = () => p.getByRole("radio", { name: /Cleaned CSV/ });
   const original = () => p.getByRole("radio", { name: /Original CSV/ });
   const importButton = () => p.getByRole("button", { name: "Create Google Sheet" });
-  const downloadButton = () => p.getByRole("button", { name: "Download CSV" });
-  const openSheet = () => p.getByRole("link", { name: "Open Google Sheet" });
+  const downloadButton = () => p.getByRole("button", { name: "Download CSV", exact: true });
+  const openSheet = () => p.locator("a.open-sheet");
   async function check(file: string | { name: string; mimeType: string; buffer: Buffer }) {
     await p.locator("#file").setInputFiles(file);
     await p.getByRole("button", { name: "Run check" }).click();
@@ -141,7 +150,7 @@ try {
   }
 
   // 1. Demo: Cleaned is selected by default with exact counts.
-  await p.goto(app + "/check");
+  await signInBrowser(p, app, mongo.getUri(), db);
   await check("backend/fixtures/demo.csv");
   await expect(cleaned()).toBeChecked();
   await expect(original()).not.toBeChecked();
@@ -170,6 +179,9 @@ try {
   await confirmImport([/97 data rows/]);
   await expect(openSheet()).toBeVisible();
   await expect(openSheet()).toHaveAttribute("href", "https://docs.google.com/spreadsheets/d/stub-sheet-1/edit");
+  // The tab used for sign-in went straight to the new sheet: no second click.
+  await expect.poll(() => sheetTabs).toContain("https://docs.google.com/spreadsheets/d/stub-sheet-1/edit");
+  await expect(p.getByText("Your new Google Sheet opened in another tab")).toBeVisible();
   expect(creates()).toHaveLength(1);
   expect(writes().at(-1)!.url).toContain("valueInputOption=RAW");
   expect(writes().at(-1)!.auth).toBe("Bearer stub-token");
@@ -181,7 +193,8 @@ try {
   // 4. Original by explicit choice: flagged warning, write failure, retry into the same spreadsheet.
   await original().check();
   await expect(openSheet()).toHaveCount(0);
-  plan.failWrites = 2;
+  // The import job retries a failed write itself (3 attempts with backoff); fail all three to reach the user.
+  plan.failWrites = 3;
   await importButton().click();
   const dialog = p.getByRole("dialog");
   await expect(dialog).toContainText("Original CSV");
@@ -193,7 +206,7 @@ try {
     b.click();
     b.click();
   });
-  await expect(p.getByRole("alert").filter({ hasText: "rows were not written" })).toBeVisible();
+  await expect(p.getByRole("alert").filter({ hasText: "rows were not written" })).toBeVisible({ timeout: 30_000 });
   expect(importPosts - postsBefore).toBe(1);
   expect(creates()).toHaveLength(2);
   await expect(openSheet()).toHaveCount(0); // no success for a partial write
@@ -215,14 +228,17 @@ try {
   // All guided destinations download the selected source and announce a download.
   const destinations = [
     ["Download for Excel", "Excel"],
-    ["Import into Airtable", "Airtable"],
-    ["Import into Notion", "Notion"],
+    ["Download CSV for Airtable", "Airtable"],
+    ["Download CSV for Notion", "Notion"],
   ] as const;
   const destinationPosts = importPosts;
   for (const source of ["cleaned", "original"] as const) {
     await (source === "cleaned" ? cleaned() : original()).check();
     await p.setViewportSize({ width: source === "cleaned" ? 1440 : 390, height: 844 });
-    await importButton().focus();
+    await downloadButton().focus();
+    await expect(downloadButton()).toHaveAttribute("data-variant", "primary");
+    await p.keyboard.press("Tab");
+    await expect(importButton()).toBeFocused();
     for (const [action, product] of destinations) {
       await p.keyboard.press("Tab");
       await expect(p.getByRole("button", { name: action, exact: true })).toBeFocused();
@@ -231,12 +247,20 @@ try {
       else expect(delivered.bytes).toEqual(cleanFile.bytes);
       const announcement = p.locator(".import-step").getByRole("status").filter({ hasText: "CSV downloaded" });
       await expect(announcement).toHaveText(`CSV downloaded for ${product}`);
-      await expect(p.getByRole("region", { name: `Continue in ${product}` }).locator("li")).toHaveCount(4);
-      expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       if (product === "Excel") {
-        await expect(p.getByText(/Set File Origin to UTF-8/)).toBeVisible();
+        // Picture walkthrough: five steps, the third names the downloaded file.
+        const guide = p.getByRole("region", { name: /Open it in Excel/ });
+        await expect(guide).toContainText("step 1 of 5");
+        for (let i = 0; i < 2; i++) await guide.getByRole("button", { name: "Next step" }).click();
+        await expect(guide).toContainText(source === "original" ? "demo.csv" : "preflight-passing.csv");
+        await guide.getByRole("button", { name: "Next step" }).click();
+        await expect(guide).toContainText("Do not detect data types");
         await p.screenshot({ path: `evidence/import/destinations-${p.viewportSize()!.width}.png`, fullPage: true });
+        await p.getByRole("button", { name: action, exact: true }).focus(); // back to the buttons for the Tab walk
+      } else {
+        await expect(p.getByRole("region", { name: `Continue in ${product}` }).locator("li")).toHaveCount(4);
       }
+      expect(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     }
   }
   expect(importPosts).toBe(destinationPosts);
@@ -261,7 +285,7 @@ try {
   await expect(original()).not.toBeChecked();
   await expect(importButton()).toBeDisabled();
   await expect(downloadButton()).toBeDisabled();
-  await expect(p.getByText("To continue with every row, select Original CSV yourself.")).toBeVisible();
+  await expect(p.locator(".import-step")).toContainText("Unavailable. Possible spreadsheet formulas");
   await original().check();
   await expect(p.locator(".import-step .notice")).toContainText("1 cell could run as spreadsheet formulas");
   for (const [action] of destinations) {
@@ -284,20 +308,11 @@ try {
   await expect(p.locator(".import-step")).toContainText("No rows passed the checks");
   await expect(importButton()).toBeDisabled();
 
-  // 8. Unparseable original: direct import unavailable, original download kept with a warning.
+  // 8. Unparseable file: only the precise error, no export step and no warnings.
   const postsBeforeMalformed = importPosts;
   await check("backend/fixtures/malformed.csv");
-  await expect(p.getByRole("alert").filter({ hasText: "CSV quotes or record structure could not be read." })).toBeVisible();
-  await expect(cleaned()).toBeDisabled();
-  await expect(original()).not.toBeChecked();
-  await original().check();
-  await expect(importButton()).toBeDisabled();
-  await expect(p.locator(".upload").getByRole("alert")).toHaveText("CSV quotes or record structure could not be read.");
-  await expect(p.locator(".import-step")).toContainText("Direct import is unavailable.");
-  await downloadButton().click();
-  await expect(p.getByRole("dialog")).toContainText("could not be checked");
-  const malformedOriginal = await downloaded(() => p.getByRole("button", { name: "Download original" }).click());
-  expect(malformedOriginal.bytes.equals(readFileSync("backend/fixtures/malformed.csv"))).toBe(true);
+  await expect(p.locator(".upload").getByRole("alert")).toHaveText(appConfig.messages.unclosedQuote(2));
+  await expect(p.locator(".import-step")).toHaveCount(0);
   expect(importPosts).toBe(postsBeforeMalformed);
 
   // 9. Mobile width: controls fit without page-wide horizontal scroll.
@@ -323,7 +338,7 @@ try {
   const fresh = await browser.newContext({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
   const q = await fresh.newPage();
   q.on("pageerror", (e) => errors.push(e.message));
-  await q.goto(app + "/check");
+  await signInBrowser(q, app, mongo.getUri(), db);
   await q.locator("#file").setInputFiles("backend/fixtures/demo.csv");
   await q.getByRole("button", { name: "Run check" }).click();
   plan.consent = "hold";
@@ -332,9 +347,8 @@ try {
   await q.getByRole("dialog").getByRole("button", { name: "Create new Google Sheet" }).click();
   const popup = await popupEvent;
   await expect(q.getByText("Waiting for Google sign-in")).toBeVisible();
-  // A recheck would replace the rows being imported, so it waits.
-  await q.getByText("Columns (6)").click();
-  await expect(q.getByRole("button", { name: "Recheck" })).toBeDisabled();
+  // A recheck would replace the rows being imported, so column rules wait.
+  await expect(q.getByRole("checkbox", { name: "contact_email unique" })).toBeDisabled();
   await q.reload();
   await expect(q.getByRole("alert").filter({ hasText: "upload is no longer available. Re-upload the file" })).toBeVisible();
   await popup.close();
@@ -350,7 +364,7 @@ try {
   await fresh.close();
 
   // 11. Google not configured: import disabled with a reason, download still works.
-  await p.goto(plain + "/check");
+  await p.goto(plain + "/check"); // the refresh cookie is per host, so the same account is signed in here
   await check("backend/fixtures/demo.csv");
   await expect(cleaned()).toBeChecked();
   await expect(importButton()).toBeDisabled();
@@ -364,18 +378,21 @@ try {
   const orders = Buffer.from("order_id,order_date,unit_price,quantity\r\n001,25/04/2026,0.1,3\r\n001,25/04/2026,0.1,3\r\n002,26/04/2026,12.50,2");
   await check({ name: "orders.csv", mimeType: "text/csv", buffer: orders });
   await expect(p.locator(".counts")).toHaveText("3Total2Passed1Rejected");
-  await p.getByText("Fixes", { exact: true }).click();
   const fix = p.getByRole("combobox", { name: "Fix", exact: true });
   const previewFix = () => p.getByRole("button", { name: "Preview fix" }).click();
   const apply = p.getByRole("button", { name: "Apply", exact: true });
+  await previewFix();
+  await p.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(p.getByRole("button", { name: "Preview fix" })).toBeFocused();
   await fix.selectOption("align_dates");
   await previewFix();
   await expect(p.getByText("After: 2026-04-25").first()).toBeVisible();
   await apply.click();
   await fix.selectOption("remove_duplicates");
   await previewFix();
-  await expect(p.getByText("1 affected row", { exact: true })).toBeVisible();
+  await expect(p.getByText("1 row would change. Check the examples, then Apply.", { exact: true })).toBeVisible();
   await apply.click();
+  await expect(p.getByRole("button", { name: "Undo last" })).toBeFocused();
   await expect(p.locator(".counts")).toHaveText("2Total2Passed0Rejected");
   await fix.selectOption("multiply");
   await expect(p.getByRole("combobox", { name: "First column" })).toHaveValue("3");
@@ -385,9 +402,9 @@ try {
     ["001", "2026-04-25", "0.1", "3", "0.3"],
     ["002", "2026-04-26", "12.50", "2", "25"],
   ];
-  const preview = p.waitForResponse((response) => response.url().endsWith("/api/checks/preview"));
+  const preview = p.waitForResponse((response) => response.url().endsWith("/api/v1/checks/preview"));
   await previewFix();
-  const previewBody = await (await preview).json();
+  const previewBody = (await (await preview).json()).data;
   expect([previewBody.headers, ...previewBody.passing.map((row: { cells: string[] }) => row.cells)]).toEqual(expectedRows);
   await expect(p.getByText("After: 0.3")).toBeVisible();
   await p.screenshot({ path: "evidence/import/fixes-1440.png", fullPage: true });
@@ -415,22 +432,20 @@ try {
     name: "contacts.csv", mimeType: "text/csv",
     buffer: Buffer.from("order_id,order_date,email,mobile,quantity\n001,31/02/2026,first@example.test,+12025550123,1\n002,31/02/2026,bad,+12025550124,2\n003,31/02/2026,third@example.test,invalid,3\n004,31/02/2026,bad,1234,+12025550199\n005,2026-05-30,safe@example.test,,5\n"),
   });
-  await p.getByText("Columns (5)").click();
   await p.getByRole("combobox", { name: "Type for order_date" }).selectOption("date");
-  await p.getByRole("button", { name: "Recheck", exact: true }).click();
   await expect(p.locator(".counts")).toHaveText("5Total1Passed4Rejected");
   await expect(p.locator(".import-step")).toContainText("Includes all 5 rows, including 4 flagged rows.");
-  const entries = () => p.getByRole("button", { name: /Contact for record \d+/ });
+  const entries = () => p.getByRole("button", { name: /about record \d+/ });
   await expect(entries()).toHaveCount(3);
-  await p.getByRole("button", { name: "Contact for record 3" }).click();
+  await p.getByRole("button", { name: /about record 3$/ }).click();
   await expect(p.getByRole("link", { name: "Call +12025550124" })).toHaveAttribute("href", "tel:+12025550124");
   await expect(p.getByRole("region", { name: "Email draft" })).toHaveCount(0);
   await p.getByRole("button", { name: "Close", exact: true }).click();
-  await p.getByRole("button", { name: "Contact for record 4" }).click();
+  await p.getByRole("button", { name: /about record 4$/ }).click();
   await expect(p.getByRole("region", { name: "Phone contact" })).toHaveCount(0);
   await expect(p.getByRole("combobox", { name: "Recipient" })).toHaveValue("third@example.test");
   await p.getByRole("button", { name: "Close", exact: true }).click();
-  const trigger = () => p.getByRole("button", { name: "Contact for record 2" });
+  const trigger = () => p.getByRole("button", { name: /about record 2$/ });
   await trigger().click();
   const contact = p.getByRole("dialog", { name: "Contact for record 2" });
   await expect(contact.getByRole("link", { name: "Call +12025550123" })).toBeVisible();
@@ -439,13 +454,17 @@ try {
   }));
   await contact.getByRole("button", { name: "Copy number" }).click();
   await expect(contact.getByRole("alert")).toContainText("Could not copy the number.");
+  const copyControl = contact.getByRole("button", { name: "Copy number" });
+  const copyWidth = (await copyControl.boundingBox())!.width;
   await p.evaluate(() => Object.defineProperty(navigator, "clipboard", {
     configurable: true, value: { writeText: () => Promise.resolve() },
   }));
   await contact.getByRole("button", { name: "Copy number" }).click();
   await expect(contact.getByText("Copied", { exact: true })).toBeVisible();
+  await expect(copyControl).toBeFocused();
+  expect(Math.abs((await copyControl.boundingBox())!.width - copyWidth)).toBeLessThan(1);
   await contact.getByRole("textbox", { name: "Message" }).fill("x".repeat(2000));
-  await contact.getByRole("button", { name: "Send via Gmail" }).click();
+  await contact.getByRole("button", { name: "Open draft in Gmail" }).click();
   await expect(contact.getByRole("alert")).toContainText("This draft is too long");
   const subject = "Updated & verified";
   const body = "Please verify your date.\nThank you";
@@ -453,7 +472,7 @@ try {
   await contact.getByRole("textbox", { name: "Message" }).fill(body);
   await context.route("https://mail.google.com/**", (route) => route.fulfill({ body: "Gmail compose stub" }));
   const composePopup = p.waitForEvent("popup");
-  await contact.getByRole("button", { name: "Send via Gmail" }).click();
+  await contact.getByRole("button", { name: "Open draft in Gmail" }).click();
   const composed = await composePopup;
   await composed.waitForURL("https://mail.google.com/**");
   const composeUrl = new URL(composed.url());
@@ -506,9 +525,9 @@ try {
     }).join("\n")),
   });
   await expect(p.locator(".counts")).toHaveText("100Total100Passed0Rejected");
-  const history = async () => (await (await p.request.get(app + "/api/checks")).json()).runs;
+  const store = await openDb(mongo.getUri(), db);
+  const history = async () => store.db!.collection("checks").countDocuments();
   const beforeEvaluation = await history();
-  await p.getByText("Fixes", { exact: true }).click();
   await p.getByRole("combobox", { name: "Fix", exact: true }).selectOption("multiply");
   await p.getByRole("button", { name: "Preview fix" }).click();
   await p.getByRole("button", { name: "Apply", exact: true }).click();
@@ -530,6 +549,7 @@ try {
   await comparison.scrollIntoViewIfNeeded();
   await p.screenshot({ path: "evidence/import/evaluate-390.png" });
   expect(await history()).toEqual(beforeEvaluation);
+  await store.close();
   results.modelComparison = true;
 
   expect(errors).toEqual([]);

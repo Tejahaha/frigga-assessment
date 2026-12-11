@@ -25,50 +25,87 @@ export const appConfig = Object.freeze({
     /** Header words that set the type when there are too few values to infer it. */
     typedHeaderWords: Object.freeze({ email: "email", date: "date" } as const),
   }),
-  /** Persisted history: default and maximum GET /api/checks result counts. */
+  /** Persisted history: default and maximum GET /api/v1/checks page sizes. */
   history: Object.freeze({ pageSize: 20, maximumPageSize: 50 }),
-  /** Google OAuth session/job lifetime, in milliseconds; sessions expire after inactivity. */
-  googleSession: Object.freeze({ idleRetentionMs: 7_200_000 }),
   /** User draft caps (characters), provider request timeout and temporary send deduplication (ms). */
-  gmail: Object.freeze({ subjectLength: 200, bodyLength: 8_000, composeUrlLength: 1_800, timeoutMs: 10_000, jobRetentionMs: 86_400_000, cookieRetentionMs: 2_592_000_000 }),
+  gmail: Object.freeze({ subjectLength: 200, bodyLength: 8_000, composeUrlLength: 1_800, timeoutMs: 10_000 }),
   /** ML sample requirements and CPU/numeric bounds. Lambda applies to both model types. */
   evaluation: Object.freeze({
     minimumRows: 50, minimumClassRows: 10, folds: 5, seed: 31987,
     lambda: 1, iterations: 160, maximumFeatures: 32, maximumMagnitude: 1e12,
   }),
-  /** Requests permitted per identity in each fixed window, expressed in milliseconds. */
+  /** express-rate-limit windows (per user id when signed in, else per IP) and token buckets for heavy work. */
   rateLimits: Object.freeze({
-    preview: Object.freeze({ requests: 30, windowMs: 60_000 }),
-    send: Object.freeze({ requests: 10, windowMs: 600_000 }),
-    evaluate: Object.freeze({ requests: 10, windowMs: 60_000 }),
+    auth: Object.freeze({ limit: 20, windowMs: 300_000 }), // failed attempts per IP
+    refresh: Object.freeze({ limit: 30, windowMs: 900_000 }),
+    api: Object.freeze({ limit: 100, windowMs: 60_000 }),
+    /** Uploads, previews, evaluations and imports share one bucket per user. */
+    uploads: Object.freeze({ burst: 10, refillMs: 6_000 }),
+    /** Outgoing email (Gmail sends, verification and reset mail) per user or address. */
+    email: Object.freeze({ burst: 5, refillMs: 30_000 }),
   }),
-  /** Paths shared by browser clients, Express registration and Google redirect construction. */
+  /** Account rules. Lifetimes in milliseconds. */
+  auth: Object.freeze({
+    passwordMinLength: 10,
+    passwordMaxLength: 200,
+    accessTokenMs: 900_000,
+    refreshTokenMs: 604_800_000,
+    verifyTokenMs: 86_400_000,
+    resetTokenMs: 1_800_000,
+    oauthStateMs: 600_000,
+    lockout: Object.freeze({ failures: 10, windowMs: 900_000, waitMs: 300_000 }), // wrong passwords per account
+  }),
+  /** Background jobs: concurrency, attempts, backoff base and how long finished jobs stay readable. */
+  jobs: Object.freeze({ concurrency: 2, maxAttempts: 3, backoffMs: 2_000, lockMs: 60_000, pollMs: 500, retentionMs: 3_600_000 }),
+  /** Paths shared by browser clients, Express registration and OAuth redirect construction. */
   apiRoutes: Object.freeze({
-    health: "/api/health",
-    ready: "/api/ready",
-    checks: "/api/checks",
-    checksPreview: "/api/checks/preview",
-    checksEvaluate: "/api/checks/evaluate",
-    googleStatus: "/api/google/status",
-    googleStart: "/api/google/start",
-    googleCallback: "/api/google/callback",
-    imports: "/api/imports",
-    gmailStatus: "/api/gmail/status",
-    gmailStart: "/api/gmail/start",
-    gmailCallback: "/api/gmail/callback",
-    gmailSend: "/api/gmail/send",
-    gmailDisconnect: "/api/gmail/disconnect",
+    health: "/health",
+    ready: "/ready",
+    clientConfig: "/api/v1/client-config",
+    signup: "/api/v1/auth/signup",
+    login: "/api/v1/auth/login",
+    refresh: "/api/v1/auth/refresh",
+    logout: "/api/v1/auth/logout",
+    logoutAll: "/api/v1/auth/logout-all",
+    me: "/api/v1/auth/me",
+    verifyEmail: "/api/v1/auth/verify-email",
+    resendVerification: "/api/v1/auth/resend-verification",
+    forgotPassword: "/api/v1/auth/forgot-password",
+    resetPassword: "/api/v1/auth/reset-password",
+    changePassword: "/api/v1/auth/change-password",
+    deleteAccount: "/api/v1/auth/delete-account",
+    googleLogin: "/api/v1/auth/google",
+    googleLoginCallback: "/api/v1/auth/google/callback",
+    checks: "/api/v1/checks",
+    checksPreview: "/api/v1/checks/preview",
+    checksEvaluate: "/api/v1/checks/evaluate",
+    jobs: "/api/v1/jobs",
+    googleStatus: "/api/v1/google/status",
+    googleAuthorize: "/api/v1/google/authorize",
+    googleCallback: "/api/v1/google/callback",
+    googleDisconnect: "/api/v1/google/disconnect",
+    imports: "/api/v1/imports",
+    gmailStatus: "/api/v1/gmail/status",
+    gmailAuthorize: "/api/v1/gmail/authorize",
+    gmailCallback: "/api/v1/gmail/callback",
+    gmailSend: "/api/v1/gmail/send",
+    gmailDisconnect: "/api/v1/gmail/disconnect",
   }),
   /** User-facing policy messages used at more than one application boundary. */
   messages: Object.freeze({
     fileSize: (mebibytes: number) => `File exceeds ${mebibytes} MiB. Choose a smaller CSV.`,
     excelFile: "This is an Excel workbook. Save it as CSV (UTF-8), then upload the CSV.",
-    otherDelimiter: "Use a comma-separated file. This one looks separated by semicolons, tabs or pipes.",
+    convertedDelimiter: (name: string) => `Values in this file are separated by ${name}, not commas. They were read that way; the cleaned CSV uses commas.`,
+    strayQuotesKept: (lines: number[]) => `A quote mark (") sits inside a value on line ${lines.join(", ")}. It was kept as part of the value.`,
+    unclosedQuote: (line: number) => `Line ${line} opens a quote (") that is never closed, so every line after it would merge into one value. Remove that quote or add the closing one, then upload again.`,
+    textAfterQuote: (line: number) => `Line ${line} has text right after a closing quote ("abc"x). Put a comma after the quote, or remove the quotes around that value.`,
     noHeader: "The first row looks like data. Add a header row that names each column.",
     tooManyColumns: (count: number) => `CSV exceeds ${count} columns.`,
-    emptyCsv: "Include a header and at least one data record.",
+    emptyFile: "This file is empty (0 bytes). Choose the CSV that has your data.",
+    onlyBlankLines: "This file has only blank lines: no header and no data.",
+    headerOnly: (columns: number) => `Only a header row was found (${columns} column${columns === 1 ? "" : "s"}). Add at least one row of data below it.`,
     invalidUtf8: "Use a UTF-8 CSV file.",
-    csvSyntax: "CSV quotes or record structure could not be read.",
+    csvSyntax: (line: number | null) => `The CSV structure could not be read${line ? ` at line ${line}` : ""}. Check the quotes and commas on that line.`,
     fileTooLarge: (mebibytes: number) => `CSV exceeds ${mebibytes} MiB.`,
     tooManyRecords: (count: number) => `CSV exceeds ${count.toLocaleString("en-US")} data records.`,
     fieldTooLong: (count: number) => `A CSV field exceeds ${count.toLocaleString("en-US")} characters.`,

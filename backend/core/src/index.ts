@@ -1,13 +1,13 @@
 // CSV checking rules. Pure functions: no I/O, no database. Used by the API.
 //
 // inspect(bytes, overrides) runs these steps in order:
-//   1. readRecords       bytes -> string[][]   (rejects workbooks, non-UTF-8, broken quoting, limits)
-//   2. readHeaders       first record is the header (rejects headerless and non-comma files)
+//   1. readFile          bytes -> records + notices (read.ts: encoding, delimiter, quotes; then limits)
+//   2. readHeaders       first record is the header (rejects headerless files)
 //   3. buildColumns      type, evidence and user settings per column (columns.ts)
 //   4. checkRecord       per data row: WRONG_COLUMN_COUNT, DUPLICATE_ROW, REQUIRED, TYPE_CONFLICT, DUPLICATE_VALUE
 //   5. Check export eligibility for ambiguous dates and spreadsheet formulas.
-import { parse } from "csv-parse/sync";
 import { AppError } from "./errors.js";
+import { decodeUtf8, explainTooShort, parseText, type Notice } from "./read.js";
 import { isFormulaRisk } from "./export.js";
 import { buildColumns, EMAIL, isDate, matches, NUMBER, type Column, type ColumnOverride, type ColumnType } from "./columns.js";
 import { appConfig } from "../../../shared/app.config.js";
@@ -35,6 +35,8 @@ export type Issue = {
 export type Row = { record: number; cells: string[] };
 export type Dataset = {
   headers: string[];
+  /** Things the reader fixed on the user's behalf (another delimiter, stray quotes). */
+  notices: Notice[];
   rows: (Row & { originalWidth?: number; operationIssues?: Issue[] })[];
 };
 /** What is saved to history. Counts only, never row values or column names. */
@@ -52,6 +54,7 @@ export type CheckResult = Omit<Summary, "id" | "createdAt"> & {
   columns: Column[];
   passing: Row[];
   rejected: (Row & { issues: Issue[] })[];
+  notices: Notice[];
   exportStatus: {
     allowed: boolean;
     reasons: { record: number; position: number; code: "FORMULA_PREFIX" | "DATE_ORDER" }[];
@@ -59,24 +62,29 @@ export type CheckResult = Omit<Summary, "id" | "createdAt"> & {
 };
 export type CheckResponse = CheckResult & { saved: Summary | null };
 
-/** Every record of the file, unfiltered, exactly as the parser read it. */
-export function readRecords(input: Uint8Array): string[][] {
+/** Every record of the file, unfiltered, exactly as the parser read it, plus what the reader repaired. */
+export function readFile(input: Uint8Array): { records: string[][]; notices: Notice[] } {
   if (input.byteLength > LIMITS.bytes)
     throw new AppError(413, "FILE_LIMIT", appConfig.messages.fileTooLarge(LIMITS.bytes / 1_048_576));
-  const records = parseRecords(decodeUtf8(input));
+  const text = decodeUtf8(input);
+  const { records, notices } = parseText(text);
+  if (records.length < 2 || text.trim() === "") throw explainTooShort(text, records);
   checkLimits(records);
-  return records;
+  return { records, notices };
 }
+
+export const readRecords = (input: Uint8Array) => readFile(input).records;
 
 export function inspect(input: Uint8Array, overrides: ColumnOverride[] = []): CheckResult {
   return checkDataset(readDataset(input), overrides);
 }
 
 export function readDataset(input: Uint8Array): Dataset {
-  const records = readRecords(input);
+  const { records, notices } = readFile(input);
   const headers = readHeaders(records[0]);
   return {
     headers,
+    notices,
     rows: records.slice(1).map((cells, i) => ({
       record: i + 2,
       cells,
@@ -85,7 +93,7 @@ export function readDataset(input: Uint8Array): Dataset {
   };
 }
 
-export function checkDataset({ headers, rows }: Dataset, overrides: ColumnOverride[]): CheckResult {
+export function checkDataset({ headers, rows, notices }: Dataset, overrides: ColumnOverride[]): CheckResult {
   const columns = buildColumns(headers, rows.filter((row) => row.originalWidth === undefined).map((row) => row.cells), overrides);
   const passing: Row[] = [];
   const rejected: CheckResult["rejected"] = [];
@@ -94,7 +102,7 @@ export function checkDataset({ headers, rows }: Dataset, overrides: ColumnOverri
 
   rows.forEach(({ cells, record, originalWidth, operationIssues = [] }) => {
     const issues: Issue[] = originalWidth !== undefined
-      ? [{ position: null, code: "WRONG_COLUMN_COUNT", message: `Expected ${originalWidth} cells, found ${cells.length}.` }]
+      ? [{ position: null, code: "WRONG_COLUMN_COUNT", message: explainWidth(headers, cells) }]
       : checkRecord(cells, columns, seen, record, operationIssues);
     if (issues.length === 0) {
       passing.push({ record, cells });
@@ -120,42 +128,12 @@ export function checkDataset({ headers, rows }: Dataset, overrides: ColumnOverri
     errorCounts,
     passing,
     rejected,
+    notices,
     exportStatus: { allowed: passing.length > 0 && reasons.length === 0, reasons },
   };
 }
 
-function decodeUtf8(input: Uint8Array): string {
-  const startsWith = (...bytes: number[]) => bytes.every((byte, i) => input[i] === byte);
-  // .xlsx is a zip archive; .xls is an OLE compound file.
-  if (startsWith(0x50, 0x4b, 0x03, 0x04) || startsWith(0xd0, 0xcf, 0x11, 0xe0))
-    throw new AppError(422, "EXCEL_FILE", appConfig.messages.excelFile);
-  const wrongEncoding = new AppError(422, "INVALID_UTF8", appConfig.messages.invalidUtf8);
-  let text: string;
-  try {
-    text = new TextDecoder("utf-8", { fatal: true }).decode(input);
-  } catch {
-    throw wrongEncoding;
-  }
-  // UTF-16 without a byte-order mark decodes "successfully" but is full of NULs.
-  if (text.includes("\0")) throw wrongEncoding;
-  return text;
-}
-
-function parseRecords(text: string): string[][] {
-  try {
-    return parse(text, {
-      bom: true,
-      relax_column_count: true, // wrong column counts become row issues, not a file error
-      skip_empty_lines: false,
-      max_record_size: LIMITS.bytes,
-    });
-  } catch {
-    throw new AppError(422, "CSV_SYNTAX", appConfig.messages.csvSyntax);
-  }
-}
-
 function checkLimits(records: string[][]) {
-  if (records.length < 2) throw new AppError(422, "EMPTY_CSV", appConfig.messages.emptyCsv);
   if (records.length - 1 > LIMITS.records)
     throw new AppError(413, "RECORD_LIMIT", appConfig.messages.tooManyRecords(LIMITS.records));
   if (records[0].length > LIMITS.columns)
@@ -166,9 +144,19 @@ function checkLimits(records: string[][]) {
     throw new AppError(413, "FIELD_LIMIT", appConfig.messages.fieldTooLong(LIMITS.field));
 }
 
+/** Names what is missing or extra, measured against the header (which defines the columns). */
+function explainWidth(headers: string[], cells: string[]): string {
+  const name = (position: number) => headers[position]?.trim() || `column ${position + 1}`;
+  if (cells.length === 1 && cells[0] === "") return "Blank line inside the data.";
+  if (cells.length < headers.length) {
+    const missing = headers.slice(cells.length).map((_, i) => name(cells.length + i));
+    return `Has ${cells.length} of the header's ${headers.length} columns. Missing: ${missing.join(", ")}.`;
+  }
+  const extra = cells.slice(headers.length).map((value) => `"${value}"`);
+  return `Has ${cells.length} values, but the header has ${headers.length} columns (${headers.map((_, i) => name(i)).join(", ")}). Extra value${extra.length > 1 ? "s" : ""} with no column: ${extra.join(", ")}.`;
+}
+
 function readHeaders(header: string[]): string[] {
-  if (header.length === 1 && /[;\t|]/.test(header[0]))
-    throw new AppError(422, "WRONG_DELIMITER", appConfig.messages.otherDelimiter);
   // ponytail: heuristic. A headerless file made only of free text cannot be told apart from a header.
   const names = header.map((cell) => cell.trim()).filter(Boolean);
   const looksLikeData =

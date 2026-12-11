@@ -1,45 +1,50 @@
-// Server entry point: read env, connect Mongo (best effort), listen, stop cleanly.
+// Server entry: validate env (exit with a clear message), connect Mongo in the background, listen,
+// run the job worker, and stop cleanly on SIGINT/SIGTERM or a fatal error.
+import { readSettings } from "./config.js";
+import { createLogger } from "./lib/logger.js";
+import { initSentry } from "./lib/sentry.js";
+import { openDatabase } from "./db/connection.js";
 import { createApp } from "./app.js";
-import { Repository } from "./repository.js";
-import { googleConfigFromEnv } from "./google.js";
-import { gmailConfigFromEnv } from "./gmail.js";
-import { readServerEnv } from "./lib/env.js";
 
-const env = readServerEnv(process.env);
-const { port, host, mongoDb: db, mongoUri: uri } = env;
-let repo: Repository;
+let settings;
 try {
-  repo = new Repository(uri, db);
-} catch {
-  throw new Error("Invalid environment: check MONGO_URI.");
+  settings = readSettings(process.env, (message) => console.warn(message));
+} catch (error) {
+  console.error((error as Error).message);
+  process.exit(1);
 }
-// Mongo down at startup is not fatal: the server starts and requests return 503
-// until the database is reachable (Repository retries on the next call).
-try {
-  await repo.initialize();
-} catch {
-  console.error(JSON.stringify({ event: "database_unavailable" }));
-}
-// Optional: Google Sheets import is off unless GOOGLE_CLIENT_ID/SECRET are set.
-const google = googleConfigFromEnv(env.values, port);
-const gmail = gmailConfigFromEnv(env.values, host, port);
-const server = createApp(repo, undefined, google, gmail).listen(port, host, () =>
-  console.log(JSON.stringify({ event: "listening", host, port })),
-);
-server.requestTimeout = 10_000;
-server.headersTimeout = 5_000;
+const logger = createLogger(settings);
+const sentry = initSentry(settings);
+const db = openDatabase(settings.mongoUri, settings.mongoDb, logger);
+const { app, worker } = createApp({ settings, db, logger, sentry });
+void db.started.then(() => worker.start());
+
+const server = app.listen(settings.port, settings.host, () =>
+  logger.info({ event: "listening", host: settings.host, port: settings.port }, "listening"));
+server.requestTimeout = 30_000;
+server.headersTimeout = 10_000;
+
 let stopping = false;
-async function stop() {
+async function stop(code: number) {
   if (stopping) return;
   stopping = true;
+  logger.info({ event: "shutdown" }, "shutting down");
+  const force = setTimeout(() => process.exit(code || 1), 15_000);
+  force.unref();
   await new Promise<void>((resolve) => server.close(() => resolve()));
-  await repo.client.close();
+  await worker.stop();
+  await db.close();
+  logger.flush();
+  process.exitCode = code;
 }
-function requestStop() {
-  void stop().catch(() => {
-    console.error(JSON.stringify({ event: "shutdown_failed" }));
-    process.exitCode = 1;
-  });
-}
-process.on("SIGTERM", requestStop);
-process.on("SIGINT", requestStop);
+const requestStop = (code: number) => () => void stop(code).catch(() => { process.exitCode = 1; });
+process.on("SIGTERM", requestStop(0));
+process.on("SIGINT", requestStop(0));
+process.on("unhandledRejection", (reason) => {
+  logger.error({ err: reason, event: "unhandled_rejection" }, "unhandled rejection");
+  requestStop(1)();
+});
+process.on("uncaughtException", (error) => {
+  logger.fatal({ err: error, event: "uncaught_exception" }, "uncaught exception");
+  requestStop(1)();
+});

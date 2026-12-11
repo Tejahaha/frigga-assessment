@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RowContacts } from "../../backend/core/src/contact.js";
 import { appConfig } from "../../shared/app.config.js";
+import { Check, Copy, Phone, X } from "lucide-react";
 import { Button } from "./components/arc/button/button.js";
-import { ApiError } from "./api/client.js";
+import BrandIcon from "./BrandIcon.js";
+import { ApiError, openConsent } from "./api/client.js";
 import { disconnectGmail, getGmailStatus, sendGmail, type GmailStatus } from "./features/checks/gmail.js";
 
 export type ContactSelection = RowContacts & { record: number; issues: string[] };
 
-export default function ContactPanel({ contact, onClose }: { contact: ContactSelection; onClose: () => void }) {
+export default function ContactPanel({ contact, emailVerified, onClose }: { contact: ContactSelection; emailVerified: boolean; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [recipient, setRecipient] = useState(contact.emails[0] ?? "");
   const [phone, setPhone] = useState(contact.phones[0] ?? "");
@@ -20,19 +22,46 @@ export default function ContactPanel({ contact, onClose }: { contact: ContactSel
     "",
     "Thank you",
   ].join("\n"));
+  const originalDraft = useRef({ recipient, subject, body });
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [gmail, setGmail] = useState<GmailStatus | null>(null);
   const [busy, setBusy] = useState<"connect" | "send" | "disconnect" | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [delivery, setDelivery] = useState<"sent" | "unknown" | null>(null);
+  const [copied, setCopied] = useState(false);
+  const copyTimer = useRef<number | undefined>(undefined);
+  const copyRequest = useRef(0);
+  const confirmCancel = useRef<HTMLButtonElement>(null);
+  const sendTrigger = useRef<HTMLButtonElement>(null);
+  const status = useRef<HTMLDivElement>(null);
+  const restoreSendFocus = useRef(false);
+  // One Idempotency-Key per draft: a retry after a lost response cannot send twice.
+  const sendKey = useRef(crypto.randomUUID());
   const pending = useRef(false);
   const closeConnect = useRef<(() => void) | null>(null);
 
+  function canClose() {
+    if (busy === "send") return false;
+    const edited = originalDraft.current.recipient !== recipient || originalDraft.current.subject !== subject || originalDraft.current.body !== body;
+    return !edited || delivery === "sent" || window.confirm("Close this contact? This tab holds your draft.");
+  }
+
   useEffect(() => {
     dialog.current?.showModal();
-    return () => closeConnect.current?.();
+    return () => {
+      closeConnect.current?.();
+      copyRequest.current++;
+      window.clearTimeout(copyTimer.current);
+    };
   }, []);
+  useLayoutEffect(() => {
+    if (confirm) confirmCancel.current?.focus();
+    else if (restoreSendFocus.current) {
+      restoreSendFocus.current = false;
+      (sendTrigger.current && !sendTrigger.current.disabled ? sendTrigger.current : status.current)?.focus();
+    }
+  }, [confirm]);
 
   useEffect(() => {
     if (!contact.emails.length) return;
@@ -46,12 +75,18 @@ export default function ContactPanel({ contact, onClose }: { contact: ContactSel
   }, [contact.emails.length]);
 
   async function copyPhone() {
+    const request = ++copyRequest.current;
+    window.clearTimeout(copyTimer.current);
     setError("");
     setNotice("");
     try {
       await navigator.clipboard.writeText(phone);
-      setNotice("Copied");
+      if (request !== copyRequest.current) return;
+      setCopied(true);
+      copyTimer.current = window.setTimeout(() => setCopied(false), 1500);
     } catch {
+      if (request !== copyRequest.current) return;
+      setCopied(false);
       setError("Could not copy the number. Select it and copy it manually.");
     }
   }
@@ -77,10 +112,10 @@ export default function ContactPanel({ contact, onClose }: { contact: ContactSel
   }
 
   function connect() {
-    if (pending.current) return;
+    if (!emailVerified || pending.current) return;
     setError("");
     setNotice("");
-    const popup = window.open(appConfig.apiRoutes.gmailStart, "preflight-gmail", "popup,width=520,height=680");
+    const popup = window.open("about:blank", "preflight-gmail", "popup,width=520,height=680");
     if (!popup) {
       setError("Gmail sign-in could not open. Allow pop-ups and try again.");
       return;
@@ -113,16 +148,22 @@ export default function ContactPanel({ contact, onClose }: { contact: ContactSel
     }
     closeConnect.current = () => finish("canceled", true);
     channel.onmessage = (event) => finish(event.data);
+    openConsent(appConfig.apiRoutes.gmailAuthorize, popup).catch((e) => {
+      finish("failed", true);
+      pending.current = false;
+      setBusy(null);
+      setError(e instanceof ApiError ? e.message : "Gmail sign-in could not start.");
+    });
   }
 
   async function send() {
-    if (!gmail?.sender || pending.current || delivery || !body.trim()) return;
+    if (!emailVerified || !gmail?.sender || pending.current || delivery || !body.trim()) return;
     pending.current = true;
     setBusy("send");
     setError("");
     setNotice("");
     try {
-      const receipt = await sendGmail({ sender: gmail.sender, to: recipient, subject, body, requestKey: crypto.randomUUID() });
+      const receipt = await sendGmail({ sender: gmail.sender, to: recipient, subject, body }, sendKey.current);
       if (!receipt.messageId) throw new Error("Missing message ID");
       setDelivery("sent");
       setNotice("Sent");
@@ -132,11 +173,14 @@ export default function ContactPanel({ contact, onClose }: { contact: ContactSel
         setError("Delivery status unknown. Check Gmail Sent before sending again.");
       } else {
         if (e.status === 401) setGmail({ enabled: true, sender: null });
+        // A definite failure: the next attempt is a new request with a new key.
+        sendKey.current = crypto.randomUUID();
         setError(e.message);
       }
     } finally {
       pending.current = false;
       setBusy(null);
+      restoreSendFocus.current = true;
       setConfirm(false);
     }
   }
@@ -160,22 +204,44 @@ export default function ContactPanel({ contact, onClose }: { contact: ContactSel
   }
 
   return (
-    <dialog ref={dialog} className="confirm-dialog contact-dialog m-auto w-[min(540px,calc(100vw-32px))] max-w-none rounded-app-data-compact border border-app-border bg-app-surface p-6 text-app-text" aria-labelledby="contact-title" onClose={onClose} onCancel={(event) => { if (busy === "send") event.preventDefault(); }}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
+    <dialog ref={dialog} className="confirm-dialog contact-dialog" aria-labelledby="contact-title" onClose={onClose} onCancel={(event) => {
+      if (confirm || !canClose()) event.preventDefault();
+      if (confirm && busy !== "send") {
+        restoreSendFocus.current = true;
+        setConfirm(false);
+      }
+    }}>
+      <div className="contact-head">
         <h3 id="contact-title">Contact for record {contact.record}</h3>
-        <Button type="button" variant="ghost" disabled={busy === "send"} onClick={() => dialog.current?.close()}>Close</Button>
+        <Button type="button" variant="ghost" aria-label="Close" aria-disabled={busy === "send"} onClick={() => {
+          if (canClose()) dialog.current?.close();
+        }}><X size={18} aria-hidden="true" /></Button>
       </div>
+      <div className="contact-body">
       {contact.phones.length > 0 && (
         <section aria-label="Phone contact" className="grid gap-2 border-t border-app-border pt-3">
           <label className="grid gap-1 text-sm">
             Phone number
-            <select value={phone} onChange={(e) => { setPhone(e.target.value); setNotice(""); setError(""); }}>
+            <select value={phone} onChange={(e) => {
+              copyRequest.current++;
+              window.clearTimeout(copyTimer.current);
+              setCopied(false);
+              setPhone(e.target.value);
+              setNotice("");
+              setError("");
+            }}>
               {contact.phones.map((option) => <option key={option}>{option}</option>)}
             </select>
           </label>
           <div className="flex flex-wrap items-center gap-3 text-sm">
-            <a href={`tel:${phone}`} className="underline">Call {phone}</a>
-            <Button type="button" variant="secondary" onClick={() => void copyPhone()}>Copy number</Button>
+            <a href={`tel:${phone}`} className="inline-flex items-center gap-1 underline"><Phone size={15} aria-hidden="true" />Call {phone}</a>
+            <Button type="button" variant="secondary" aria-label="Copy number" className="copy-number" onClick={() => void copyPhone()}>
+              <span className="copy-number-inline" data-copied={copied}>
+                <span className="copy-glyph" aria-hidden="true"><Copy size={16} /><Check size={16} /></span>
+                <span>{copied ? "Copied" : "Copy number"}</span>
+              </span>
+            </Button>
+            <span className="sr-only" role="status">{copied ? "Phone number copied" : ""}</span>
           </div>
         </section>
       )}
@@ -203,19 +269,22 @@ export default function ContactPanel({ contact, onClose }: { contact: ContactSel
               <strong>Confirm direct send</strong>
               <p className="[overflow-wrap:anywhere]">From {gmail.sender} to {recipient}</p>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" disabled={busy === "send"} onClick={() => void send()}>{busy === "send" ? "Sending…" : "Confirm send"}</Button>
-                <Button type="button" variant="secondary" disabled={busy === "send"} onClick={() => setConfirm(false)}>Cancel</Button>
+                <Button ref={confirmCancel} type="button" variant="secondary" aria-disabled={busy === "send"} onClick={() => {
+                  restoreSendFocus.current = true;
+                  setConfirm(false);
+                }}>Cancel</Button>
+                <Button type="button" loading={busy === "send"} onClick={() => void send()}>Confirm send</Button>
               </div>
             </div>
           ) : (
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="secondary" onClick={openGmail}>
-                <img src="/destination-file.svg" alt="" width={16} height={16} />
-                Send via Gmail
+                <BrandIcon brand="gmail" />
+                Open draft in Gmail
               </Button>
               {gmail?.enabled && !gmail.sender
-                ? <Button type="button" variant="secondary" disabled={!!busy} onClick={connect}>{busy === "connect" ? "Connecting…" : "Connect Gmail"}</Button>
-                : <Button type="button" disabled={!gmail?.sender || !!busy || !!delivery || !body.trim()} onClick={() => {
+                ? <Button type="button" variant="secondary" disabled={!emailVerified} loading={busy === "connect"} onClick={connect}><BrandIcon brand="gmail" />Connect Gmail</Button>
+                : <Button ref={sendTrigger} type="button" disabled={!emailVerified || !gmail?.sender || !!delivery || !body.trim()} aria-disabled={!!busy} onClick={() => {
                   setError("");
                   setNotice("");
                   setConfirm(true);
@@ -224,10 +293,14 @@ export default function ContactPanel({ contact, onClose }: { contact: ContactSel
             </div>
           )}
           {gmail && !gmail.enabled && <p className="muted">Direct Gmail sending is off.</p>}
+          {!emailVerified && <p className="muted">Verify your email to send directly. <a className="text-app-primary-strong underline" href="/account#verify-title" target="_blank" rel="noreferrer">Open account settings</a></p>}
         </section>
       )}
-      <p role="status" aria-live="polite" className="text-sm">{notice}</p>
-      {error && <p role="alert" className="error">{error}</p>}
+      <div ref={status} tabIndex={-1} className="contact-feedback">
+        <p role="status" aria-live="polite" className="text-sm">{notice || (busy === "connect" ? "Waiting for Gmail sign-in…" : busy === "send" ? "Sending your message…" : "")}</p>
+        {error && <p role="alert" className="error">{error}</p>}
+      </div>
+      </div>
     </dialog>
   );
 }

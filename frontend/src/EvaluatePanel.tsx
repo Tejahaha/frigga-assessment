@@ -7,9 +7,10 @@ import { ApiError } from "./api/client.js";
 const score = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 4 });
 const signed = (value: number) => `${value > 0 ? "+" : ""}${score(value)}`;
 
-export default function EvaluatePanel({ columns, derived, locked, onEvaluate }: {
+export default function EvaluatePanel({ columns, derived, revision, locked, onEvaluate }: {
   columns: Column[];
   derived: number[];
+  revision: number;
   locked: boolean;
   onEvaluate: (choices: EvaluationChoices, signal: AbortSignal) => Promise<Evaluation>;
 }) {
@@ -20,24 +21,40 @@ export default function EvaluatePanel({ columns, derived, locked, onEvaluate }: 
   const [independent, setIndependent] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [report, setReport] = useState<Evaluation | null>(null);
+  const [evaluatedRevision, setEvaluatedRevision] = useState(revision);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef<AbortController | null>(null);
-  useEffect(() => () => inFlight.current?.abort(), []);
+  useEffect(() => () => {
+    inFlight.current?.abort();
+    inFlight.current = null;
+  }, [revision]);
+  const [visibleRevision, setVisibleRevision] = useState(revision);
+  if (visibleRevision !== revision) {
+    setVisibleRevision(revision);
+    setBusy(false);
+    setWarnings([]);
+    setError("");
+    setIndependent(false);
+  }
+  const chosenCandidate = derived.includes(candidate) ? candidate : derived[0];
+  const chosenTarget = target !== chosenCandidate && columns.some(({ position }) => position === target) ? target : 0;
+  const stale = !!report && evaluatedRevision !== revision;
 
   async function compare(event: React.FormEvent) {
     event.preventDefault();
-    if (!target || locked || inFlight.current) return;
+    if (!chosenTarget || locked || inFlight.current) return;
     setBusy(true);
     setError("");
-    setReport(null);
     const request = new AbortController();
     inFlight.current = request;
     try {
-      const result = await onEvaluate({ candidate, target, task, excluded, independent }, request.signal);
+      const result = await onEvaluate({ candidate: chosenCandidate, target: chosenTarget, task,
+        excluded: excluded.filter((position) => position <= columns.length), independent }, request.signal);
       if (!request.signal.aborted) {
         setWarnings(result.warnings);
         setReport(result);
+        setEvaluatedRevision(revision);
       }
     } catch (e) {
       if (request.signal.aborted) return;
@@ -45,8 +62,10 @@ export default function EvaluatePanel({ columns, derived, locked, onEvaluate }: 
       setWarnings(details?.warnings ?? []);
       setError(e instanceof Error ? e.message : "The comparison failed. Try again.");
     } finally {
-      inFlight.current = null;
-      if (!request.signal.aborted) setBusy(false);
+      if (inFlight.current === request) {
+        inFlight.current = null;
+        if (!request.signal.aborted) setBusy(false);
+      }
     }
   }
   const name = (position: number) => columns[position - 1]?.label ?? `Column ${position}`;
@@ -60,7 +79,7 @@ export default function EvaluatePanel({ columns, derived, locked, onEvaluate }: 
             <div className="checker-fields">
               <label className="grid min-w-0 gap-1 text-sm">
                 Derived column
-                <select className="min-w-0 max-w-full" value={candidate} onChange={(event) => {
+                <select className="min-w-0 max-w-full" value={chosenCandidate} onChange={(event) => {
                   const position = Number(event.target.value);
                   setCandidate(position);
                   if (position === target) setTarget(0);
@@ -70,9 +89,9 @@ export default function EvaluatePanel({ columns, derived, locked, onEvaluate }: 
               </label>
               <label className="grid min-w-0 gap-1 text-sm">
                 Prediction target
-                <select className="min-w-0 max-w-full" value={target} onChange={(event) => setTarget(Number(event.target.value))}>
+                <select className="min-w-0 max-w-full" value={chosenTarget} onChange={(event) => setTarget(Number(event.target.value))}>
                   <option value={0}>Choose a target</option>
-                  {columns.filter(({ position }) => position !== candidate).map(({ position, label }) => (
+                  {columns.filter(({ position }) => position !== chosenCandidate).map(({ position, label }) => (
                     <option key={position} value={position}>{label}</option>
                   ))}
                 </select>
@@ -89,7 +108,7 @@ export default function EvaluatePanel({ columns, derived, locked, onEvaluate }: 
               <summary className="cursor-pointer text-sm">Exclude predictors</summary>
               <p className="muted">Exclude columns you would not know at prediction time.</p>
               <div className="checker-fields">
-                {columns.filter(({ position, type }) => position !== target && position !== candidate && (type === "number" || derived.includes(position))).map(({ position, label }) => (
+                {columns.filter(({ position, type }) => position !== chosenTarget && position !== chosenCandidate && (type === "number" || derived.includes(position))).map(({ position, label }) => (
                   <label key={position} className="flex min-h-11 min-w-0 items-center gap-2 text-sm [overflow-wrap:anywhere]">
                     <input type="checkbox" checked={excluded.includes(position)} onChange={(event) => setExcluded(event.target.checked
                       ? [...excluded, position] : excluded.filter((current) => current !== position))} />
@@ -108,15 +127,16 @@ export default function EvaluatePanel({ columns, derived, locked, onEvaluate }: 
               </div>
             )}
           </fieldset>
-          <Button type="submit" variant="secondary" className="mt-3" disabled={!target || locked || busy || (warnings.length > 0 && !independent)}>
-            {busy ? "Comparing…" : "Compare models"}
+          <Button type="submit" variant="secondary" className="mt-3" aria-disabled={locked} loading={busy} disabled={!chosenTarget || (warnings.length > 0 && !independent)}>
+            Compare models
           </Button>
         </form>
         {error && <p role="alert" className="error">{error}</p>}
-        <div role="status" aria-atomic="true" className="sr-only">
-          {busy ? "Comparing models" : report ? `Comparison complete. ${report.verdict}` : ""}
+        <div role="status" aria-atomic="true" className="comparison-status">
+          {busy ? "Comparing models…" : stale ? "The working copy changed. Run the comparison again for the current revision."
+            : report && !error ? `Comparison complete. ${report.verdict}` : ""}
         </div>
-        {report && (
+        {report && !stale && !error && (
           <section aria-labelledby="evaluation-result-title" className="evaluation-result mt-5">
             <h3 id="evaluation-result-title">Model comparison</h3>
             <p>{report.model} · {report.eligibleRows.toLocaleString("en-US")} eligible rows</p>

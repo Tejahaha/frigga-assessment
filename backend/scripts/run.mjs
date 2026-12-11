@@ -19,17 +19,7 @@ const compile = spawnSync(
 if (compile.status !== 0) process.exit(compile.status ?? 1);
 const tasks = {
   mongo: [".runtime/compiled/backend/scripts/local-mongo.js"],
-  unit: [
-    "--test",
-    ".runtime/compiled/backend/tests/unit.test.js",
-    ".runtime/compiled/backend/tests/env.test.js",
-  ],
-  integration: [
-    "--test",
-    ".runtime/compiled/backend/tests/integration.test.js",
-    ".runtime/compiled/backend/tests/startup.test.js",
-    ".runtime/compiled/backend/tests/import.test.js",
-  ],
+  integration: ["node_modules/vitest/vitest.mjs", "run", "--project", "integration", "--configLoader", "runner"],
   e2e: [".runtime/compiled/backend/scripts/e2e.js"],
   import: [".runtime/compiled/backend/scripts/import-e2e.js"],
   measure: [".runtime/compiled/backend/scripts/measure.js"],
