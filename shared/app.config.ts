@@ -12,6 +12,10 @@ export const appConfig = Object.freeze({
     acceptedFileTypes: Object.freeze(["text/csv", ".csv"] as const),
     /** Maximum columns in the header. */
     maxColumns: 200,
+    /** Maximum applied fixes per working copy. Bounds replay work and preview size. */
+    maxOperations: 50,
+    /** Multipart field cap in bytes for column settings and serialized fixes. */
+    maxSettingsBytes: 1_048_576,
     /** Shape-only email rule; no deliverability claim. */
     emailPattern: "^[^\\s@]+@[^\\s@.]+(?:\\.[^\\s@.]+)+$",
     /** A column gets a non-text type when this share of at least `minValues` non-blank cells agrees. */
@@ -25,16 +29,35 @@ export const appConfig = Object.freeze({
   history: Object.freeze({ pageSize: 20, maximumPageSize: 50 }),
   /** Google OAuth session/job lifetime, in milliseconds; sessions expire after inactivity. */
   googleSession: Object.freeze({ idleRetentionMs: 7_200_000 }),
+  /** User draft caps (characters), provider request timeout and temporary send deduplication (ms). */
+  gmail: Object.freeze({ subjectLength: 200, bodyLength: 8_000, composeUrlLength: 1_800, timeoutMs: 10_000, jobRetentionMs: 86_400_000, cookieRetentionMs: 2_592_000_000 }),
+  /** ML sample requirements and CPU/numeric bounds. Lambda applies to both model types. */
+  evaluation: Object.freeze({
+    minimumRows: 50, minimumClassRows: 10, folds: 5, seed: 31987,
+    lambda: 1, iterations: 160, maximumFeatures: 32, maximumMagnitude: 1e12,
+  }),
+  /** Requests permitted per identity in each fixed window, expressed in milliseconds. */
+  rateLimits: Object.freeze({
+    preview: Object.freeze({ requests: 30, windowMs: 60_000 }),
+    send: Object.freeze({ requests: 10, windowMs: 600_000 }),
+    evaluate: Object.freeze({ requests: 10, windowMs: 60_000 }),
+  }),
   /** Paths shared by browser clients, Express registration and Google redirect construction. */
   apiRoutes: Object.freeze({
     health: "/api/health",
     ready: "/api/ready",
     checks: "/api/checks",
     checksPreview: "/api/checks/preview",
+    checksEvaluate: "/api/checks/evaluate",
     googleStatus: "/api/google/status",
     googleStart: "/api/google/start",
     googleCallback: "/api/google/callback",
     imports: "/api/imports",
+    gmailStatus: "/api/gmail/status",
+    gmailStart: "/api/gmail/start",
+    gmailCallback: "/api/gmail/callback",
+    gmailSend: "/api/gmail/send",
+    gmailDisconnect: "/api/gmail/disconnect",
   }),
   /** User-facing policy messages used at more than one application boundary. */
   messages: Object.freeze({
@@ -51,6 +74,7 @@ export const appConfig = Object.freeze({
     fieldTooLong: (count: number) => `A CSV field exceeds ${count.toLocaleString("en-US")} characters.`,
     clientFileSize: (mebibytes: number, records: number) => `UTF-8 CSV, up to ${mebibytes} MiB and ${records.toLocaleString("en-US")} records.`,
     uploadSize: (mebibytes: number) => `Upload exactly one CSV file (up to ${mebibytes} MiB), with no extra fields.`,
+    uploadParts: "Upload one CSV file with the fields expected for this action.",
   }),
 } as const);
 
