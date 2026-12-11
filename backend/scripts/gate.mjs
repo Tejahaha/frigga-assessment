@@ -10,6 +10,7 @@ for (const task of [
   "lint",
   "typecheck",
   "test:unit",
+  "test:frontend",
   "test:integration",
   "build",
   "test:e2e",
