@@ -7,6 +7,7 @@ import { isolatedMongo, testDatabase } from "../scripts/mongo.js";
 import { Repository } from "../src/repository.js";
 import { createApp } from "../src/app.js";
 import { contract } from "./contract.js";
+import { LIMITS } from "../core/src/index.js";
 test("real Mongo + HTTP contract, summary privacy and outage", async () => {
   const mongo = await isolatedMongo();
   const name = testDatabase("csv_preflight_test_integration_" + Date.now());
@@ -19,13 +20,13 @@ test("real Mongo + HTTP contract, summary privacy and outage", async () => {
       request(app).post("/api/checks").attach("file", b, "synthetic.csv");
     const r = await upload(readFileSync("backend/fixtures/demo.csv"));
     assert.equal(r.status, 201, JSON.stringify(r.body));
-    contract("Result", r.body);
+    contract("CheckResponse", r.body);
     assert.deepEqual(r.body.counts, { total: 100, passed: 97, rejected: 3 });
     assert.equal(r.body.passing.length, 97);
     assert.equal(r.headers["cache-control"], "no-store");
     const saved = await repo
       .collection()
-      .findOne({ _id: new ObjectId(r.body.id) });
+      .findOne({ _id: new ObjectId(r.body.saved.id) });
     assert.ok(saved);
     assert.deepEqual(Object.keys(saved).sort(), [
       "_id",
@@ -42,7 +43,7 @@ test("real Mongo + HTTP contract, summary privacy and outage", async () => {
     );
     let h = await request(app).get("/api/checks");
     contract("Summary", h.body.runs[0]);
-    assert.equal(h.body.runs[0].id, r.body.id);
+    assert.equal(h.body.runs[0].id, r.body.saved.id);
     assert.deepEqual(Object.keys(h.body.runs[0]).sort(), [
       "counts",
       "createdAt",
@@ -52,14 +53,22 @@ test("real Mongo + HTTP contract, summary privacy and outage", async () => {
     ]);
     for (const [bytes, status, code] of [
       [Buffer.from("bad"), 422, "EMPTY_CSV"],
+      [Buffer.alloc(0), 422, "EMPTY_CSV"],
       [Buffer.from([0xff]), 422, "INVALID_UTF8"],
-      [Buffer.alloc(1048577), 413, "LIMIT_FILE_SIZE"],
+      [Buffer.alloc(LIMITS.bytes + 1), 413, "LIMIT_FILE_SIZE"],
+      [Buffer.from("123,456\n1,2"), 422, "NO_HEADER"],
+      [Buffer.from("a;b\n1;2"), 422, "WRONG_DELIMITER"],
+      [Buffer.from([0x50, 0x4b, 0x03, 0x04]), 422, "EXCEL_FILE"],
+      [Buffer.from("value\n" + "a\n".repeat(LIMITS.records + 1)), 413, "RECORD_LIMIT"],
+      [Buffer.from("col,".repeat(LIMITS.columns) + "col\na"), 413, "COLUMN_LIMIT"],
+      [Buffer.from("value\n" + "a".repeat(LIMITS.field + 1)), 413, "FIELD_LIMIT"],
       [readFileSync("backend/fixtures/malformed.csv"), 422, "CSV_SYNTAX"],
     ] as const) {
       const response = await upload(bytes);
       contract("Error", response.body);
       assert.equal(response.status, status);
       assert.equal(response.body.error.code, code);
+      if (code === "LIMIT_FILE_SIZE") assert.match(response.body.error.message, /File exceeds .* MiB/);
       assert.equal(await repo.collection().countDocuments(), 1);
     }
     for (const [contentType, body] of [
@@ -110,8 +119,34 @@ test("real Mongo + HTTP contract, summary privacy and outage", async () => {
       request(app).post("/api/checks/preview").field("overrides", overrides).attach("file", demoBytes, "synthetic.csv");
     const strict = await preview('[{"position":3,"unique":true}]');
     assert.equal(strict.status, 200, JSON.stringify(strict.body));
-    contract("CheckResult", strict.body);
+    contract("PreviewResult", strict.body);
     assert.deepEqual(strict.body.counts, { total: 100, passed: 20, rejected: 80 });
+    const fixed = await request(app).post("/api/checks/preview")
+      .field("operations", '[{"kind":"remove_duplicates","position":null}]')
+      .attach("file", demoBytes, "synthetic.csv");
+    assert.equal(fixed.status, 200, JSON.stringify(fixed.body));
+    contract("PreviewResult", fixed.body);
+    assert.deepEqual(fixed.body.removed, [101]);
+    assert.equal(fixed.body.effects[0].affectedRows, 1);
+    const sample = Buffer.from("x,y,target\n" + Array.from({ length: 100 }, (_, i) => {
+      const x = i % 10 - 5, y = Math.floor(i / 10) - 5;
+      return `${x},${y},${x * y}`;
+    }).join("\n"));
+    const choices = { candidate: 4, target: 3, task: "regression", excluded: [], independent: false };
+    const evaluateRequest = () => request(app).post("/api/checks/evaluate")
+      .field("operations", '[{"kind":"multiply","left":1,"right":2,"name":"product"}]')
+      .field("choices", JSON.stringify(choices))
+      .attach("file", sample, "model.csv");
+    const evaluated = await evaluateRequest();
+    assert.equal(evaluated.status, 200, JSON.stringify(evaluated.body));
+    contract("Evaluation", evaluated.body);
+    assert.equal(evaluated.body.verdict, "improved");
+    assert.deepEqual((await evaluateRequest()).body, evaluated.body);
+    for (let i = 0; i < 8; i++) {
+      assert.equal((await request(app).post("/api/checks/evaluate")).status, 400);
+    }
+    assert.equal((await evaluateRequest()).status, 429);
+    assert.equal(await repo.collection().countDocuments(), 1);
     for (const bad of ["nope", "{}", '[{"position":0}]', '[{"position":99}]', '[{"position":1,"type":"zip"}]']) {
       const refused = await preview(bad);
       assert.equal(refused.status, 400, bad);
@@ -121,19 +156,16 @@ test("real Mongo + HTTP contract, summary privacy and outage", async () => {
     const allRejected = await upload(
       Buffer.from("name,email,department\n,bad,D\n"),
     );
-    assert.equal(allRejected.status, 201);
+    assert.equal(allRejected.status, 200);
+    contract("CheckResponse", allRejected.body);
+    assert.equal(allRejected.body.saved, null);
+    assert.deepEqual(allRejected.body.counts, { total: 1, passed: 0, rejected: 1 });
     assert.equal(allRejected.body.exportStatus.allowed, false);
-    const rejectedDoc = await repo
-      .collection()
-      .findOne({ _id: new ObjectId(allRejected.body.id) });
-    assert.deepEqual(rejectedDoc?.counts, { total: 1, passed: 0, rejected: 1 });
-    assert.deepEqual(rejectedDoc?.errorCounts, {
-      TYPE_CONFLICT: 1,
-    });
-    assert.deepEqual(
-      Object.keys(rejectedDoc!).sort(),
-      Object.keys(saved).sort(),
-    );
+    assert.equal(await repo.collection().countDocuments(), 1);
+    const perfect = await upload(Buffer.from("item,quantity\nWidget,2\n"));
+    assert.equal(perfect.status, 201);
+    contract("CheckResponse", perfect.body);
+    assert.deepEqual(perfect.body.saved.counts, { total: 1, passed: 1, rejected: 0 });
     assert.equal(await repo.collection().countDocuments(), 2);
     const now = new Date();
     await repo.collection().insertMany(
@@ -263,5 +295,22 @@ test("real Mongo HTTP inclusive processing boundaries", async () => {
     await new Promise<void>((r) => server.close(() => r()));
     await repo.client.close();
     await mongo.stop();
+  }
+});
+
+test("preview rate limit applies before parsing and creates no history", async () => {
+  // No Mongo connection is needed: this endpoint never uses the repository.
+  const repo = new Repository("mongodb://127.0.0.1:1", "csv_preflight_test_preview_limit");
+  const app = createApp(repo, () => {});
+  try {
+    for (let i = 0; i < 30; i++) {
+      const response = await request(app).post("/api/checks/preview").attach("file", Buffer.from("item\nA\n"), "test.csv");
+      assert.equal(response.status, 200);
+    }
+    const refused = await request(app).post("/api/checks/preview");
+    assert.equal(refused.status, 429);
+    assert.equal(refused.body.error.code, "RATE_LIMIT");
+  } finally {
+    await repo.client.close();
   }
 });

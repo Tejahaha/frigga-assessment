@@ -3,17 +3,120 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync } from "node:fs";
+import path from "node:path";
 import request from "supertest";
 import { parse } from "csv-parse/sync";
 import { createApp } from "../src/app.js";
 import { Repository } from "../src/repository.js";
 import { SCOPE, type GoogleConfig } from "../src/google.js";
 import { contract } from "./contract.js";
+import { gmailConfigFromEnv, type GmailConfig } from "../src/gmail.js";
 
 const demo = readFileSync("backend/fixtures/demo.csv");
 const demoRecords: string[][] = parse(demo, { relax_column_count: true });
 // Never connected: import routes do not touch Mongo.
 const repo = new Repository("mongodb://127.0.0.1:1", "csv_preflight_test_import");
+
+test("Gmail uses separate consent, protects the stored grant, sends once and disconnects", async () => {
+  const origin = "http://127.0.0.1:3000";
+  const logs: unknown[] = [];
+  const directory = mkdtempSync(path.resolve(".runtime/gmail-test-"));
+  const config: GmailConfig = {
+    origin, clientId: "gmail-test-client", clientSecret: "fake-client-secret",
+    key: Buffer.alloc(32, 17), tokenDirectory: directory,
+    authorizeUrl: "https://stub.test/auth", tokenUrl: "https://stub.test/token",
+    profileUrl: "https://stub.test/profile", sendUrl: "https://stub.test/send", revokeUrl: "https://stub.test/revoke",
+    fetch: async (url, init) => {
+      if (url === config.tokenUrl) {
+        return Response.json({ access_token: "fake-access", refresh_token: "fake-refresh", scope: "openid email https://www.googleapis.com/auth/gmail.send" });
+      }
+      if (url === config.profileUrl) return Response.json({ email: "sender@example.test", email_verified: true });
+      if (url === config.revokeUrl) {
+        assert.match(String(init?.body), /fake-refresh/);
+        revoked++;
+        return new Response(null, { status: 200 });
+      }
+      assert.equal(url, config.sendUrl);
+      sends++;
+      const raw = JSON.parse(String(init?.body)).raw;
+      lastMessage = Buffer.from(raw, "base64url").toString();
+      if (plan === "network") throw new Error("socket closed");
+      if (plan === "refused") return Response.json({}, { status: 400 });
+      return Response.json({ id: "fake-id" });
+    },
+  };
+  let sends = 0, revoked = 0, lastMessage = "";
+  let plan: "network" | "refused" | "success" = "success";
+  const app = createApp(repo, (entry) => logs.push(entry), null, config);
+  const agent = request.agent(app);
+  const begin = async () => {
+    const started = await agent.get("/api/gmail/start");
+    assert.equal(started.status, 302);
+    assert.match(started.headers["set-cookie"][0], /HttpOnly/);
+    const params = new URL(started.headers.location).searchParams;
+    assert.equal(params.get("access_type"), "offline");
+    assert.equal(params.get("scope"), "openid email https://www.googleapis.com/auth/gmail.send");
+    return params.get("state");
+  };
+  const canceled = await begin();
+  assert.match((await agent.get(`/api/gmail/callback?state=${canceled}&error=access_denied`)).text, /postMessage\("canceled"\)/);
+  const state = await begin();
+  assert.match((await agent.get(`/api/gmail/callback?state=${state}&code=stub`)).text, /postMessage\("connected"\)/);
+  const status = await agent.get("/api/gmail/status");
+  contract("GmailStatus", status.body);
+  assert.deepEqual(status.body, { enabled: true, sender: "sender@example.test" });
+  assert.equal(readdirSync(directory).length, 1);
+  const [stored] = readdirSync(directory);
+  assert.match(stored, /^[0-9a-f]{64}\.json$/);
+  assert.doesNotMatch(readFileSync(path.join(directory, stored), "utf8"), /fake-refresh|sender@example/);
+  const draft = { sender: "sender@example.test", to: "recipient@example.test", subject: "Edited subject", body: "Edited private message", requestKey: "test-send-01" };
+  const send = (patch: object = {}, requestOrigin = origin) => agent.post("/api/gmail/send").set("Origin", requestOrigin).send({ ...draft, ...patch });
+  assert.equal((await send({}, "http://evil.test")).status, 403);
+  assert.equal((await send({ to: "recipient@example.test\r\nBcc: evil@example.test" })).status, 400);
+  assert.equal((await send({ subject: "subject\nBcc: evil@example.test" })).status, 400);
+  assert.equal((await send({ bcc: "evil@example.test" })).status, 400);
+  assert.equal((await send({ body: "x".repeat(8001) })).status, 400);
+  assert.equal(sends, 0);
+  const sent = await send();
+  contract("GmailReceipt", sent.body);
+  assert.equal(sent.body.messageId, "fake-id");
+  assert.match(lastMessage, /To: <recipient@example.test>/);
+  assert.ok(lastMessage.includes(Buffer.from(draft.body).toString("base64")));
+  assert.ok(lastMessage.includes(Buffer.from(draft.subject).toString("base64")));
+  assert.equal((await send()).status, 200);
+  assert.equal(sends, 1);
+  assert.equal((await send({ body: "different" })).status, 409);
+  plan = "refused";
+  assert.equal((await send({ requestKey: "test-declined" })).body.error.code, "NOT_SENT");
+  plan = "network";
+  assert.equal((await send({ requestKey: "test-unknown" })).body.error.code, "DELIVERY_UNKNOWN");
+  assert.equal((await send({ requestKey: "test-unknown" })).body.error.code, "DELIVERY_UNKNOWN");
+  assert.equal(sends, 3);
+  plan = "success";
+  for (let i = 0; i < 7; i++)
+    assert.equal((await send({ requestKey: `test-batch-${i}` })).status, 200);
+  assert.equal((await send({ requestKey: "test-limited" })).status, 429);
+  assert.equal(sends, 10);
+  const closed = await agent.post("/api/gmail/disconnect").set("Origin", origin);
+  contract("GmailDisconnect", closed.body);
+  assert.deepEqual(closed.body, { disconnected: true, revoked: true });
+  assert.equal(revoked, 1);
+  assert.deepEqual(readdirSync(directory), []);
+  assert.equal((await agent.get("/api/gmail/status")).body.sender, null);
+  assert.equal((await send()).status, 401);
+  assert.doesNotMatch(JSON.stringify(logs), /fake-access|fake-refresh|Edited private message|recipient@example/);
+});
+
+test("Gmail sending is disabled until credentials are explicitly configured", async () => {
+  assert.equal(gmailConfigFromEnv({}, "127.0.0.1", 3000), null);
+  assert.equal(gmailConfigFromEnv({ GMAIL_SEND_ENABLED: "true", GMAIL_TOKEN_KEY: "bad" }, "127.0.0.1", 3000), null);
+  const app = createApp(repo);
+  const status = await request(app).get("/api/gmail/status");
+  assert.deepEqual(status.body, { enabled: false, sender: null });
+  assert.equal((await request(app).post("/api/gmail/send")).status, 503);
+});
 
 type Call = { url: string; method: string; body: string; auth?: string };
 function stubGoogle() {
@@ -164,6 +267,31 @@ test("column settings travel with the import and are bound to its key", async ()
   assert.equal((await send(1, "key-unique-002")).body.error.code, "ROWS_CHANGED");
   // Same key, other settings but the same row count: refused rather than reported as done.
   assert.equal((await send(1, "key-unique-001", '[{"position":1,"unique":true},{"position":2,"unique":true}]')).body.error.code, "IMPORT_KEY_REUSED");
+});
+
+test("Sheets validates the hash before provider calls and binds retries to exact values", async () => {
+  const { calls, config } = stubGoogle();
+  const agent = request.agent(createApp(repo, () => {}, config));
+  await (await connect(agent)).callback("code=c1");
+  const file = Buffer.from("id,price,quantity\n001,0.1,3\n");
+  const operations = '[{"kind":"multiply","left":2,"right":3,"name":"total"}]';
+  const values = [["id", "price", "quantity", "total"], ["001", "0.1", "3", "0.3"]];
+  const hash = createHash("sha256").update(JSON.stringify(values)).digest("hex");
+  const send = (input: Buffer, datasetHash?: string) => {
+    const req = importRequest(agent, input, "cleaned", 1, "key-hash-0001").field("operations", operations);
+    return datasetHash ? req.field("datasetHash", datasetHash) : req;
+  };
+  const mismatch = await send(file, "0".repeat(64));
+  assert.equal(mismatch.status, 409);
+  assert.equal(mismatch.body.error.code, "DATASET_CHANGED");
+  assert.equal(creates(calls).length, 0);
+  assert.equal((await send(file, hash)).status, 201);
+  assert.deepEqual(JSON.parse(writes(calls)[0].body).values, values);
+  assert.equal((await send(file, hash)).status, 200);
+  const changed = await send(Buffer.from("id,price,quantity\n001,0.2,3\n"));
+  assert.equal(changed.status, 409);
+  assert.equal(changed.body.error.code, "IMPORT_KEY_REUSED");
+  assert.equal(creates(calls).length, 1);
 });
 
 test("imports: exact rows, RAW values, no partial success, no duplicate spreadsheets", async () => {

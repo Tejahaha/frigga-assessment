@@ -2,6 +2,7 @@
 import { createApp } from "./app.js";
 import { Repository } from "./repository.js";
 import { googleConfigFromEnv } from "./google.js";
+import { gmailConfigFromEnv } from "./gmail.js";
 import { readServerEnv } from "./lib/env.js";
 
 const env = readServerEnv(process.env);
@@ -21,7 +22,8 @@ try {
 }
 // Optional: Google Sheets import is off unless GOOGLE_CLIENT_ID/SECRET are set.
 const google = googleConfigFromEnv(env.values, port);
-const server = createApp(repo, undefined, google).listen(port, host, () =>
+const gmail = gmailConfigFromEnv(env.values, host, port);
+const server = createApp(repo, undefined, google, gmail).listen(port, host, () =>
   console.log(JSON.stringify({ event: "listening", host, port })),
 );
 server.requestTimeout = 10_000;

@@ -247,5 +247,3 @@ function findFormulaCells(rows: Row[]) {
     ),
   );
 }
-
-export type Result = Summary & CheckResult;

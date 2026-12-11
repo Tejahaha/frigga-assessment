@@ -25,7 +25,7 @@ Read only what the change touches.
 
 ## Change rules
 
-- Original downloads stay byte-exact; cleaned downloads keep original values, header order and row order.
+- Original downloads stay byte-exact. Cleaned downloads keep original header and row order and preserve cells except for user-applied fixes. Preview, cleaned download and Sheets import use the same working copy.
 - Never store uploaded cells, emails, filenames or per-row errors in Mongo. History is summary counts only.
 - Secrets and Google tokens stay server-side.
 - Change shared limits, type rules and routes in `shared/app.config.ts`, not in copies.

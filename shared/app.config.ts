@@ -72,8 +72,6 @@ export const appConfig = Object.freeze({
     fileTooLarge: (mebibytes: number) => `CSV exceeds ${mebibytes} MiB.`,
     tooManyRecords: (count: number) => `CSV exceeds ${count.toLocaleString("en-US")} data records.`,
     fieldTooLong: (count: number) => `A CSV field exceeds ${count.toLocaleString("en-US")} characters.`,
-    clientFileSize: (mebibytes: number, records: number) => `UTF-8 CSV, up to ${mebibytes} MiB and ${records.toLocaleString("en-US")} records.`,
-    uploadSize: (mebibytes: number) => `Upload exactly one CSV file (up to ${mebibytes} MiB), with no extra fields.`,
     uploadParts: "Upload one CSV file with the fields expected for this action.",
   }),
 } as const);

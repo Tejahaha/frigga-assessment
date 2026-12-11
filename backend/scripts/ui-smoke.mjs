@@ -101,7 +101,7 @@ try {
     await page.locator("#file").setInputFiles("backend/fixtures/demo.csv");
     await page.getByRole("button", { name: "Run check", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Download selected CSV" }),
+      page.getByRole("button", { name: "Download CSV" }),
     ).toBeEnabled();
     await expect(page.locator(".rejection-table tbody")).toContainText(
       "Same as record 2 in every cell.",
@@ -137,14 +137,16 @@ try {
           hasText: "CSV quotes or record structure could not be read.",
         }),
     ).toBeVisible();
-    await expect(page.locator('.results [role="status"]')).toHaveCount(1);
-    await expect(page.locator('.results [role="status"]')).toHaveCSS(
+    await expect(page.locator("#check-status")).toHaveCount(1);
+    await expect(page.locator("#check-status")).toHaveCSS(
       "clip-path",
       "inset(50%)",
     );
-    await expect(page.locator('.results [role="status"]')).toContainText(
+    // The picker alert announces file errors once. The results status is for row outcomes.
+    await expect(page.locator(".upload").getByRole("alert")).toHaveText(
       "CSV quotes or record structure could not be read.",
     );
+    await expect(page.locator("#check-status")).toBeEmpty();
     await page.screenshot({
       path: `${out}/checker-${width}-error.png`,
       fullPage: true,
@@ -156,8 +158,8 @@ try {
         exact: true,
       }),
     ).toBeVisible();
-    await expect(page.locator('.results [role="status"]')).toHaveCount(1);
-    await expect(page.locator('.results [role="status"]')).toContainText(
+    await expect(page.locator("#check-status")).toHaveCount(1);
+    await expect(page.locator("#check-status")).toContainText(
       "Export blocked",
     );
     await page.screenshot({
@@ -363,7 +365,7 @@ try {
     .toBe(200);
   await page.getByRole("button", { name: "Run check", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Download selected CSV" }),
+    page.getByRole("button", { name: "Download CSV" }),
   ).toBeEnabled();
   await page.goto(url);
   const footer = page.locator(".site-footer");

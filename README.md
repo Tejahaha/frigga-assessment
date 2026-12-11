@@ -63,12 +63,14 @@ Defaults work without an environment file. Copy `.env.example` to `.env` to over
 
 ### Import or download (final step)
 
+Use **Fixes** after a check to preview and apply duplicate removal, date alignment, filling blanks, or a new column calculated by multiplying two columns. Preview shows examples and affected rows, and **Undo last** rebuilds the previous working copy. Cleaned download and Sheets use that working copy. Original download retains the uploaded bytes and original Sheets import uses the uploaded rows.
+
 After a check, the results page shows one source selector and one set of actions:
 
 - **Cleaned CSV (recommended)** is selected after every new upload, e.g. "97 passing rows · 3 excluded." It is the same header and passing rows, in the same order, as the clean download. If no rows passed, or the formula guard blocks the export, Cleaned is unavailable, nothing is preselected, and the page asks you to choose Original yourself. It never switches source on its own.
 - **Original CSV** is only used when you select it: "Includes all 100 rows, including 3 flagged rows." Its download is the exact uploaded bytes. If any cell could run as a spreadsheet formula, or the file could not be checked, the download first warns that it is not sanitized and should be imported as text.
-- **Import to Google Sheets** confirms the source, exact row count and that it creates a NEW spreadsheet in your Drive; for Original it also shows the flagged-row warning. It never appends to or overwrites an existing spreadsheet. Values are written with `valueInputOption=RAW`, so `00123` and `=1+1` stay text. A Sheet keeps parsed cell values, not CSV quoting or line endings. "Open Google Sheet" appears only after every row was acknowledged as written.
-- **Download selected CSV** works without Google. Excel users: download the selected CSV, then in Excel use **Data → From Text/CSV**.
+- **Create Google Sheet** confirms the source, exact row count and that it creates a NEW spreadsheet in your Drive; for Original it also shows the flagged-row warning. It never appends to or overwrites an existing spreadsheet. Values are written with `valueInputOption=RAW`, so `00123` and `=1+1` stay text. A Sheet keeps parsed cell values, not CSV quoting or line endings. "Open Google Sheet" appears only after every row was acknowledged as written.
+- **Download CSV** works without Google. **Download for Excel**, **Import into Airtable**, and **Import into Notion** download the selected CSV and show steps for finishing in that app. See the official guides for [Excel](https://support.microsoft.com/en-us/excel/keeping-leading-zeros-and-large-numbers), [Airtable](https://support.airtable.com/articles/9412806945-importing-third-party-data-into-airtable), and [Notion](https://www.notion.com/help/import-data-into-notion#csv).
 
 If the file could not be read or exceeds a limit, direct import is unavailable and only the unchanged original can be downloaded, with a warning.
 
@@ -80,7 +82,7 @@ Without these variables the import button is disabled with an explanation and do
 2. Configure the OAuth consent screen. Add only the `https://www.googleapis.com/auth/drive.file` scope (the app can see only files it creates). While the app is in Testing, add your Google account as a test user.
 3. Create an **OAuth client ID** of type **Web application**. Add the authorized redirect URI `http://127.0.0.1:3000/api/google/callback` (change the port if you changed `PORT`; set `GOOGLE_REDIRECT_URI` if you use a different one).
 4. Copy `.env.example` to `.env` and fill in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. `.env` is ignored by Git; do not commit it or paste secrets into issues or logs.
-5. Restart `npm start`, run a check, and choose **Import to Google Sheets**. Allow pop-ups for `127.0.0.1`: consent opens in a pop-up so the checked file stays in your tab.
+5. Restart `npm start`, run a check, and choose **Create Google Sheet**. Allow pop-ups for `127.0.0.1`: consent opens in a pop-up so the checked file stays in your tab.
 
 How tokens and uploads are handled: the code exchange and all Google API calls happen on the server. The access token stays in server memory, keyed by an httpOnly `SameSite=Lax` cookie; it is never sent to the browser, written to MongoDB, or logged, and it is forgotten when the server restarts. No refresh token is requested. The uploaded bytes stay in the browser tab for the active run and are re-sent with the import request; the server rebuilds the dataset with the same parser and refuses if the row count differs from what you confirmed. If the page reloads during sign-in, the upload is gone and the page asks you to upload it again. Each confirmed import has a key: repeat clicks cannot create a second spreadsheet, and if the spreadsheet was created but the write failed, **Retry import** writes into that same spreadsheet.
 
@@ -166,7 +168,7 @@ See [the OpenAPI contract](backend/openapi.yaml) for request and response schema
 
 | Route | Behavior |
 | --- | --- |
-| `POST /api/checks` | One multipart `file`; returns 201 after the summary write is acknowledged |
+| `POST /api/checks` | One multipart `file`. Returns 201 with `saved` when at least one record passes, or 200 with `saved: null` when none pass. |
 | `POST /api/checks/preview` | Same file plus optional column settings; saves nothing |
 | `GET /api/checks?limit=20` | Newest summaries first; hard cap of 50 |
 | `GET /api/health` | Process liveness |
@@ -175,7 +177,21 @@ See [the OpenAPI contract](backend/openapi.yaml) for request and response schema
 | `GET /api/google/start`, `/api/google/callback` | OAuth pop-up flow, `drive.file` scope |
 | `POST /api/imports` | Create a new spreadsheet from `cleaned` or `original` and write all rows (RAW) |
 
-File selection sends nothing. Submit uploads to Express, which decodes strict UTF-8, parses logical CSV records, applies pure rules, saves a summary, and returns session-only rows. React renders values as text and serializes passing rows into an in-memory download. The built frontend and API share one origin. API 404s remain JSON; responses use `Cache-Control: no-store`.
+File selection sends nothing. Submit uploads to Express, which decodes strict UTF-8, parses logical CSV records, applies pure rules, and returns session-only rows. An initial check saves a summary if at least one row passes. React renders values as text and serializes passing rows into an in-memory download. The built frontend and API share one origin. API 404s remain JSON; responses use `Cache-Control: no-store`.
+
+## Model comparison
+
+After adding a derived column in **Fixes**, open **Evaluate for ML** and select a prediction target. The comparison uses numeric predictors from passing rows, requires 50 eligible rows and at least 10 per class for binary classification, and excludes identifiers and columns derived from the target. You can also exclude predictors that would be unavailable at prediction time. Non-finite values and magnitudes above 1 trillion are unusable in the comparison. Repeated IDs or time-ordered dates require confirming that the random folds are appropriate.
+
+Ridge regression uses mean absolute error. L2 logistic regression uses balanced accuracy. Both models use the same five seeded folds and fit imputation and scaling on training rows only. Results include per-fold scores and apply to this dataset and model.
+
+## Rejected record contacts
+
+Open **Contact** on a rejected record to call or copy a valid number, or review an email draft. Add a default dial code to use local numbers in phone, mobile, or tel columns. **Send via Gmail** opens a draft for you to review and send. Drafts stay in the active tab.
+
+Direct Gmail sending is optional. In Google Cloud, enable the [Gmail API](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send), create a web OAuth client for Gmail, and configure the consent screen for `openid`, `email`, and `https://www.googleapis.com/auth/gmail.send`. Add your account as a test user while the app is in Testing. Register `http://127.0.0.1:3000/api/gmail/callback` as the authorized redirect URI, adjusting the port to match the app. Use a separate Google Cloud project if revoking the Gmail grant must be independent of your Sheets grant.
+
+In your local `.env`, set `GMAIL_SEND_ENABLED=true`, the Gmail OAuth client ID and secret, and a 32-byte random key encoded as base64 or base64url for `GMAIL_TOKEN_KEY`. Restart and use the same loopback origin as the redirect configuration. The refresh grant is encrypted in `.runtime/gmail/` and bound to the browser's httpOnly cookie. **Disconnect Gmail** removes that local grant and attempts revocation at Google. If revocation is unconfirmed, the UI directs you to Google account settings. Direct sending requires you to confirm both addresses. If delivery is unknown, check Gmail Sent before trying again.
 
 ## Rules and limits
 
@@ -184,10 +200,10 @@ File selection sends nothing. Submit uploads to Express, which decodes strict UT
 - Maximum **1 MiB**, **5,000 data records**, and **4,096 Unicode code points per cell**, inclusive. Limits return 413; unreadable/template/UTF-8 errors return 422 without a successful run.
 - Rejected rows: wrong number of cells, a value that does not match its column's type, or an exact copy of an earlier row. Blank cells are only counted unless you mark the column required. Repeated values are allowed unless you mark the column unique. Logical record numbers include the header as record 1.
 - Types are text, number, date or email. A non-text type needs at least 5 non-blank values with 90% agreement; on smaller files the header words "email" and "date" set it. ID, code, SKU, postal and phone headers, and numbers with leading zeros, stay text. Cells are never rewritten.
-- Dates that could be day-first or month-first are accepted either way until you choose an order under **Columns**, then **Recheck**.
+- Dates that could be day-first or month-first block cleaned export until you choose an order under **Columns**, then select **Recheck**. Original download and import remain available.
 - Email uses `^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$` as a simple shape check, without a deliverability claim.
 - Downloads preserve original passing values, header order and row order. Filtering the visible rejected list does not change the export.
-- Block the entire export if a header or passing cell contains tab/CR/LF in leading whitespace, or begins with `=`, `+`, `-`, or `@` after leading whitespace. Two whole-cell exceptions pass: a signed number such as `-12.50`, and a `+` country-code phone number of 8 to 15 digits. Show the affected record/column without rewriting values. This export restriction is separate from row rejection. Zero passing rows means no download.
+- Block cleaned export if a header or passing cell contains tab/CR/LF in leading whitespace, or begins with `=`, `+`, `-`, or `@` after leading whitespace. Two whole-cell exceptions pass: a signed number such as `-12.50`, and a `+` country-code phone number of 8 to 15 digits. Show the affected record/column without rewriting values. This export restriction is separate from row rejection. With zero passing rows, only the original is available.
 
 Synchronous processing is deliberate under bounded limits. A queue would need measured workload evidence to justify its complexity.
 

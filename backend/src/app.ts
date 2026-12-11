@@ -10,9 +10,13 @@ import express from "express";
 import multer from "multer";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { AppError, inspect, LIMITS, parseOverrides } from "../core/src/index.js";
+import { AppError, inspect, LIMITS, parseOverrides, type CheckResponse } from "../core/src/index.js";
+import { parseOperations, replay } from "../core/src/operations.js";
+import { evaluate, parseEvaluation } from "../core/src/evaluate.js";
 import type { Repository } from "./repository.js";
 import { googleRoutes, type GoogleConfig } from "./google.js";
+import { gmailRoutes, type GmailConfig } from "./gmail.js";
+import { rateLimit } from "./rateLimit.js";
 import { appConfig } from "../../shared/app.config.js";
 
 type Log = (entry: object) => void;
@@ -21,6 +25,7 @@ export function createApp(
   repo: Repository,
   log: Log = (entry) => console.log(JSON.stringify(entry)),
   google: GoogleConfig | null = null,
+  gmail: GmailConfig | null = null,
 ) {
   const app = express();
   app.disable("x-powered-by");
@@ -47,24 +52,48 @@ export function createApp(
       throw new AppError(400, "FILE_REQUIRED", "Choose one CSV file in the file field.");
     const result = inspect(req.file.buffer);
     // Only counts are stored. Row values stay in this response only.
-    const summary = await fromDb(() =>
+    const saved = result.counts.passed > 0 ? await fromDb(() =>
       repo.insert({
         templateVersion: result.templateVersion,
         counts: result.counts,
         errorCounts: result.errorCounts,
       }),
-    );
-    res.status(201).json({ ...result, ...summary });
+    ) : null;
+    const response: CheckResponse = { ...result, saved };
+    res.status(saved ? 201 : 200).json(response);
   });
 
   // Recheck with the user's column settings. Never touches the database.
-  app.post(appConfig.apiRoutes.checksPreview, uploadForPreview, (req, res) => {
+  const allowPreview = rateLimit(appConfig.rateLimits.preview);
+  app.post(appConfig.apiRoutes.checksPreview, (req, _res, next) => {
+    // This private loopback app has no user accounts. The client IP is the preview identity.
+    if (!allowPreview(req.ip ?? "loopback")) return next(new AppError(429, "RATE_LIMIT", "Too many previews. Wait a minute and try again."));
+    next();
+  }, uploadForPreview, (req, res) => {
     if (!req.file)
       throw new AppError(400, "FILE_REQUIRED", "Choose one CSV file in the file field.");
-    res.json(inspect(req.file.buffer, parseOverrides(req.body?.overrides)));
+    if (Object.keys(req.body ?? {}).some((key) => key !== "overrides" && key !== "operations"))
+      throw new AppError(400, "PREVIEW_FIELDS", "Send only column settings and fixes with the file.");
+    res.json(replay(req.file.buffer, parseOverrides(req.body?.overrides), parseOperations(req.body?.operations)));
+  });
+
+  const allowEvaluation = rateLimit(appConfig.rateLimits.evaluate);
+  app.post(appConfig.apiRoutes.checksEvaluate, (req, _res, next) => {
+    if (!allowEvaluation(req.ip ?? "loopback"))
+      return next(new AppError(429, "RATE_LIMIT", "Too many evaluations. Wait a minute and try again."));
+    next();
+  }, uploadForEvaluation, (req, res) => {
+    if (!req.file) throw new AppError(400, "FILE_REQUIRED", "Choose one CSV file in the file field.");
+    if (Object.keys(req.body ?? {}).some((key) => !["overrides", "operations", "choices"].includes(key)))
+      throw new AppError(400, "EVALUATION_SETTINGS", "Send the file, column settings, fixes, and evaluation choices.");
+    const choices = parseEvaluation(req.body?.choices);
+    const operations = parseOperations(req.body?.operations);
+    const workingCopy = replay(req.file.buffer, parseOverrides(req.body?.overrides), operations);
+    res.json(evaluate(workingCopy, operations, choices));
   });
 
   app.use("/api", googleRoutes(google, appConfig));
+  app.use("/api", gmailRoutes(gmail));
 
   app.use("/api", () => {
     throw new AppError(404, "NOT_FOUND", "API route not found.");
@@ -123,18 +152,20 @@ async function fromDb<T>(fn: () => Promise<T>): Promise<T> {
 function upload(fields: number): express.RequestHandler {
   const parseBody = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: LIMITS.bytes, files: 1, fields, parts: fields + 2, fieldNameSize: 100, fieldSize: 20_000 },
+    limits: { fileSize: LIMITS.bytes, files: 1, fields, parts: fields + 2, fieldNameSize: 100, fieldSize: appConfig.csv.maxSettingsBytes },
   }).single("file");
   return (req, res, next) => parseBody(req, res, (error: unknown) => {
     if (!error) return next();
-    if (error instanceof multer.MulterError)
+    if (error instanceof multer.MulterError) {
+      const tooLarge = error.code === "LIMIT_FILE_SIZE";
       return next(
         new AppError(
-          error.code === "LIMIT_FILE_SIZE" ? 413 : 400,
+          tooLarge ? 413 : 400,
           error.code,
-          appConfig.messages.uploadSize(LIMITS.bytes / 1_048_576),
+          tooLarge ? appConfig.messages.fileSize(LIMITS.bytes / 1_048_576) : appConfig.messages.uploadParts,
         ),
       );
+    }
     next(
       new AppError(
         400,
@@ -145,7 +176,8 @@ function upload(fields: number): express.RequestHandler {
   });
 }
 const uploadOneFile = upload(0);
-const uploadForPreview = upload(1);
+const uploadForPreview = upload(2);
+const uploadForEvaluation = upload(3);
 
 // Express recognises error middleware by its four parameters, so `_next` must stay.
 function errorHandler(
@@ -154,9 +186,14 @@ function errorHandler(
   res: express.Response,
   _next: express.NextFunction, // eslint-disable-line @typescript-eslint/no-unused-vars
 ) {
+  const bodyError = err as { type?: string } | undefined;
   const safe =
     err instanceof AppError
       ? err
+      : bodyError?.type === "entity.too.large"
+        ? new AppError(413, "BODY_LIMIT", "Not sent. The message is too large.")
+        : bodyError?.type === "entity.parse.failed"
+          ? new AppError(400, "BAD_JSON", "Not sent. The message could not be read.")
       : new AppError(500, "INTERNAL", "An unexpected error occurred.");
   res.status(safe.status).json({
     error: { code: safe.code, message: safe.message, requestId: res.locals.requestId, details: safe.details },

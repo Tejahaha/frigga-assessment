@@ -10,8 +10,9 @@
 //   POST /api/imports          multipart file + source + expectedRows + requestKey [+ overrides]
 import express from "express";
 import multer from "multer";
-import { randomUUID } from "node:crypto";
-import { AppError, exportRows, inspect, LIMITS, parseOverrides, readRecords, type ColumnOverride } from "../core/src/index.js";
+import { createHash, randomUUID } from "node:crypto";
+import { AppError, exportRows, LIMITS, parseOverrides, readRecords, type ColumnOverride } from "../core/src/index.js";
+import { parseOperations, replay, type Operation } from "../core/src/operations.js";
 import type { AppConfig } from "../../shared/app.config.js";
 import { appConfig } from "../../shared/app.config.js";
 
@@ -50,6 +51,7 @@ type Job = {
   rows: number;
   /** Column settings the import was confirmed with; the same key may not switch them. */
   settings: string;
+  datasetHash: string;
   busy: boolean;
   spreadsheetId?: string;
   spreadsheetUrl?: string;
@@ -69,7 +71,7 @@ const SESSION_TTL = appConfig.googleSession.idleRetentionMs;
 
 const importUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: LIMITS.bytes, files: 1, fields: 4, parts: 5, fieldNameSize: 100, fieldSize: 20_000 },
+  limits: { fileSize: LIMITS.bytes, files: 1, fields: 6, parts: 7, fieldNameSize: 100, fieldSize: appConfig.csv.maxSettingsBytes },
 }).single("file");
 
 export function googleRoutes(config: GoogleConfig | null, settings: AppConfig = appConfig) {
@@ -151,25 +153,29 @@ export function googleRoutes(config: GoogleConfig | null, settings: AppConfig = 
   );
   router.post(settings.apiRoutes.imports.replace(/^\/api/, ""), async (req, res) => {
     if (!config) throw new AppError(503, "GOOGLE_NOT_CONFIGURED", "Google Sheets import is not set up on this server. Download the selected CSV instead.");
-    const { source, expectedRows, requestKey } = req.body ?? {};
+    const { source, expectedRows, requestKey, datasetHash } = req.body ?? {};
     if (!req.file || (source !== "cleaned" && source !== "original") || !/^\d+$/.test(expectedRows ?? "") || !/^[\w-]{8,64}$/.test(requestKey ?? ""))
       throw new AppError(400, "IMPORT_REQUEST", "Send one CSV file with source, expectedRows and requestKey.");
     const s = session(req, res, false);
     if (!s || !connected(s)) throw new AppError(401, "GOOGLE_AUTH_REQUIRED", "Connect your Google account to continue.");
 
     const overrides = parseOverrides(req.body.overrides);
-    const settings = JSON.stringify(overrides);
-    const values = dataset(req.file.buffer, source, overrides);
+    const operations = source === "cleaned" ? parseOperations(req.body.operations) : [];
+    const settings = JSON.stringify([overrides, operations]);
+    const values = dataset(req.file.buffer, source, overrides, operations);
+    const hash = createHash("sha256").update(JSON.stringify(values), "utf8").digest("hex");
+    if (datasetHash !== undefined && datasetHash !== hash)
+      throw new AppError(409, "DATASET_CHANGED", "The rows or columns changed after the preview. Recheck before importing.");
     // The user confirmed an exact count; refuse anything else rather than import a different file.
     if (values.length - 1 !== Number(expectedRows))
       throw new AppError(409, "ROWS_CHANGED", "The file no longer matches the checked upload. Re-upload it and run the check again.");
 
     let job = s.jobs.get(requestKey);
-    if (job && (job.source !== source || job.rows !== values.length - 1 || job.settings !== settings))
+    if (job && (job.source !== source || job.rows !== values.length - 1 || job.settings !== settings || job.datasetHash !== hash))
       throw new AppError(409, "IMPORT_KEY_REUSED", "This import was started for a different source. Start a new import.");
     if (job?.busy) throw new AppError(409, "IMPORT_IN_PROGRESS", "This import is already running.");
     if (job?.written) return res.status(200).json(done(job));
-    if (!job) s.jobs.set(requestKey, (job = { source, rows: values.length - 1, settings, busy: false, written: false }));
+    if (!job) s.jobs.set(requestKey, (job = { source, rows: values.length - 1, settings, datasetHash: hash, busy: false, written: false }));
 
     job.busy = true;
     try {
@@ -271,7 +277,7 @@ export function googleRoutes(config: GoogleConfig | null, settings: AppConfig = 
 }
 
 /** Rows to send: the cleaned export dataset, or every parsed record of the original file. */
-function dataset(bytes: Uint8Array, source: Source, overrides: ColumnOverride[]): string[][] {
+function dataset(bytes: Uint8Array, source: Source, overrides: ColumnOverride[], operations: Operation[]): string[][] {
   if (source === "original") {
     try {
       return readRecords(bytes);
@@ -281,7 +287,7 @@ function dataset(bytes: Uint8Array, source: Source, overrides: ColumnOverride[])
       throw e;
     }
   }
-  const result = inspect(bytes, overrides);
+  const result = replay(bytes, overrides, operations);
   if (!result.exportStatus.allowed)
     throw new AppError(422, "CLEANED_UNAVAILABLE", "The cleaned CSV is unavailable for this file.");
   return exportRows(result);
