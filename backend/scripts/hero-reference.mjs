@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 
 export const heroTitle = "Check your CSV before import";
 
-// Compare the animated heading to a separate real browser rendering with motion
-// disabled, so the new type is intentional while SplitText must preserve layout.
+// Compare the SVG animation with the same heading's reduced-motion geometry.
 export async function measurePlainHero(browser, url, widths) {
   const context = await browser.newContext({ reducedMotion: "reduce" });
   const page = await context.newPage();
@@ -15,12 +14,12 @@ export async function measurePlainHero(browser, url, widths) {
       await page.locator("#landing-title").waitFor();
       await page.evaluate(() => document.fonts.ready);
       assert.equal(
-        (await page.locator("#landing-title .scrambled-text-visual").innerText())
+        (await page.locator("#landing-title .stroke-text-fallback").innerText())
           .replace(/\s+/g, " ")
           .trim(),
         heroTitle,
       );
-      assert.equal(await page.locator(".scrambled-text-glyph").count(), 0);
+      await page.locator(".stroke-text[data-phase='settled']").waitFor();
       const data = await page.locator("#landing-title").evaluate((el) => {
         const rect = el.getBoundingClientRect(),
           style = getComputedStyle(el);
@@ -32,22 +31,19 @@ export async function measurePlainHero(browser, url, widths) {
           fontSize: style.fontSize,
           color: style.color,
           secondary: style.color,
-          serifLoaded: [...document.fonts].some(
-            (font) =>
-              font.family.replaceAll('"', "") === "Instrument Serif" &&
-              font.status === "loaded",
-          ),
-          sansLoaded: [...document.fonts].some(
+          weight: style.fontWeight,
+          boldLoaded: [...document.fonts].some(
             (font) =>
               font.family.replaceAll('"', "") === "Instrument Sans" &&
+              font.weight === "700" &&
               font.status === "loaded",
           ),
           overflow: document.documentElement.scrollWidth > innerWidth,
         };
       });
-      assert.match(data.font, /Instrument Serif/);
-      assert.equal(data.serifLoaded, true);
-      assert.equal(data.sansLoaded, true);
+      assert.match(data.font, /Instrument Sans/);
+      assert.equal(data.weight, "700");
+      assert.equal(data.boldLoaded, true);
       assert.equal(data.overflow, false);
       reference.push(data);
     }

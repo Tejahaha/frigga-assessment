@@ -139,12 +139,14 @@ try {
       const layer = hero.querySelector(".hero-fibers");
       const c = layer.querySelector("canvas").getBoundingClientRect();
       const title = hero.querySelector("h1").getBoundingClientRect();
+      const example = hero.querySelector(".record-scene").getBoundingClientRect();
       return {
         hero: { x: h.x, y: h.y, width: h.width, height: h.height },
         content: { x: content.x, width: content.width },
         canvas: { x: c.x, y: c.y, width: c.width, height: c.height },
         titleWidth: title.width,
         titleHeight: title.height,
+        exampleCenter: example.x + example.width / 2,
         viewportWidth: document.documentElement.clientWidth,
         pointerEvents: getComputedStyle(layer).pointerEvents,
         overflow: document.documentElement.scrollWidth > innerWidth,
@@ -160,6 +162,7 @@ try {
     );
     expect(geometry.pointerEvents).toBe("none");
     expect(geometry.overflow).toBe(false);
+    expect(Math.abs(geometry.exampleCenter - geometry.viewportWidth / 2)).toBeLessThan(1);
     expect(Math.abs(geometry.titleWidth - before.width)).toBeLessThan(1);
     expect(Math.abs(geometry.titleHeight - before.height)).toBeLessThan(1);
     await page.getByRole("button", { name: "Duplicate", exact: true }).click();
@@ -181,8 +184,14 @@ try {
     });
     results.widths.push({ viewport: before.viewport, ...geometry });
   }
-  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => scrollTo(0, 0));
+  const mobileFrames = await page.evaluate(() => window.__ghost.frames);
+  await expect
+    .poll(() => page.evaluate(() => window.__ghost.frames))
+    .toBeGreaterThan(mobileFrames + 4);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   // Dark theme only: no toggle, and the page loads dark.
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(page.getByRole("button", { name: /Switch to (dark|light) theme/ })).toHaveCount(0);
@@ -262,12 +271,13 @@ try {
   expect(await page.evaluate(() => window.__ghost.frames)).toBe(initialStatic);
   results.initialReducedMotion = true;
   await page.locator(".hero .action-link").click();
-  await expect(page.locator("#file")).toBeVisible();
-  await expect(page.locator(".ghost-fibers, .hero-fibers canvas")).toHaveCount(
-    0,
-  );
-  expect(await page.evaluate(() => window.__ghost.frames)).toBe(0);
-  results.checkerHasNoRenderer = true;
+  // Signed out, the checker sends visitors to sign in first and back afterwards.
+  await expect(page).toHaveURL(/\/login\?next=%2Fcheck$/);
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
+  // Sign-in reuses the hero's fibers for continuity; the hero layer itself is gone.
+  await expect(page.locator(".hero-fibers")).toHaveCount(0);
+  await expect(page.locator(".auth-fibers canvas")).toHaveAttribute("data-renderer", "ready");
+  results.signInSharesHeroFibers = true;
   // Missing WebGL is an optional decorative fallback, never a blank landing page.
   fallback = await browser.newContext({ reducedMotion: "reduce" });
   await fallback.addInitScript(() => {
@@ -291,7 +301,7 @@ try {
     }),
   ).toBeVisible();
   await noWebGL.locator(".hero .action-link").click();
-  await expect(noWebGL.locator("#file")).toBeVisible();
+  await expect(noWebGL.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
   results.noWebGLFallback = true;
   expect(results.errors).toEqual([]);
   writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 2));

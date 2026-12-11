@@ -5,17 +5,23 @@ process.env.PLAYWRIGHT_BROWSERS_PATH = path.resolve(".cache/playwright");
 process.env.TEMP = path.resolve(".runtime");
 process.env.TMP = process.env.TEMP;
 const { chromium, expect } = await import("@playwright/test");
-const { isolatedMongo } = await import("../../.runtime/compiled/backend/scripts/mongo.js");
+const { isolatedReplSet, signInBrowser } = await import("../../.runtime/compiled/backend/scripts/mongo.js");
+const { inspect } = await import("../../.runtime/compiled/backend/core/src/index.js");
 const round = process.argv[2] ?? "02";
 const out = `evidence/ui/${round}-pass`;
 mkdirSync(out, { recursive: true });
-const mongo = await isolatedMongo();
+const mongo = await isolatedReplSet();
+const dbName = "csv_preflight_test_ui_" + round;
 const child = spawn(process.execPath, ["dist/backend/src/main.js"], {
   env: {
     ...process.env,
+    NODE_ENV: "development",
     MONGO_URI: mongo.getUri(),
-    MONGO_DB: "csv_preflight_test_ui_" + round,
+    MONGO_DB: dbName,
     PORT: "3193",
+    APP_ORIGIN: "http://127.0.0.1:3193",
+    JWT_SECRET: "ui-smoke-jwt-secret-that-is-long-enough",
+    TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64url"), UPLOAD_BURST: "200",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -38,18 +44,9 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const url = "http://127.0.0.1:3193";
-  const form = new FormData();
-  form.append(
-    "file",
-    new Blob([readFileSync("backend/fixtures/demo.csv")]),
-    "demo.csv",
-  );
-  const response = await fetch(url + "/api/checks", {
-    method: "POST",
-    body: form,
-  });
-  expect(response.status).toBe(201);
-  const expected = await response.json();
+  // The landing sample shows what a check of the demo file returns; the core rules are that check.
+  const expected = inspect(readFileSync("backend/fixtures/demo.csv"));
+  await signInBrowser(page, url, mongo.getUri(), dbName);
   for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: width <= 390 ? 844 : 1000 });
     await page.goto(url);
@@ -101,7 +98,7 @@ try {
     await page.locator("#file").setInputFiles("backend/fixtures/demo.csv");
     await page.getByRole("button", { name: "Run check", exact: true }).click();
     await expect(
-      page.getByRole("button", { name: "Download CSV" }),
+      page.getByRole("button", { name: "Download CSV", exact: true }),
     ).toBeEnabled();
     await expect(page.locator(".rejection-table tbody")).toContainText(
       "Same as record 2 in every cell.",
@@ -134,7 +131,7 @@ try {
       page
         .getByRole("alert")
         .filter({
-          hasText: "CSV quotes or record structure could not be read.",
+          hasText: "Line 2 opens a quote (\") that is never closed, so every line after it would merge into one value. Remove that quote or add the closing one, then upload again.",
         }),
     ).toBeVisible();
     await expect(page.locator("#check-status")).toHaveCount(1);
@@ -144,7 +141,7 @@ try {
     );
     // The picker alert announces file errors once. The results status is for row outcomes.
     await expect(page.locator(".upload").getByRole("alert")).toHaveText(
-      "CSV quotes or record structure could not be read.",
+      "Line 2 opens a quote (\") that is never closed, so every line after it would merge into one value. Remove that quote or add the closing one, then upload again.",
     );
     await expect(page.locator("#check-status")).toBeEmpty();
     await page.screenshot({
@@ -202,7 +199,7 @@ try {
   });
   await page.getByRole("button", { name: "Run check", exact: true }).click();
   await expect(page.locator(".counts")).toContainText("45");
-  await expect(page.locator(".pagination>span")).toContainText("page 1 of 3");
+  await expect(page.locator(".pagination>span")).toContainText("page 1 of 5");
   await page.getByRole("button", { name: /Sort by Record/ }).click();
   const desktopOrder = await page
     .locator(".rejection-table tbody tr td:first-child")
@@ -214,7 +211,7 @@ try {
   ).map((t) => t.replace("Record ", ""));
   expect(mobileOrder).toEqual(desktopOrder);
   await page.getByRole("button", { name: "Next", exact: true }).click();
-  await expect(page.locator(".pagination>span")).toContainText("page 2 of 3");
+  await expect(page.locator(".pagination>span")).toContainText("page 2 of 5");
   await page.locator("#filter").selectOption("TYPE_CONFLICT");
   await expect(page.locator(".pagination>span")).toContainText("page 1 of 1");
   await expect(page.locator(".mobile-issues")).toContainText("Record 46");
@@ -290,11 +287,11 @@ try {
         ).backgroundColor;
         return [
           ...document.querySelectorAll(
-            ".record-field dt,.record-field dd,.status-tag,.case-note",
+            ".record-field dt,.record-field dd,.status-tag,.case-note,.hero-actions .action-link",
           ),
         ].map((el) => {
           const style = getComputedStyle(el);
-          ctx.fillStyle = surface;
+          ctx.fillStyle = el.matches(".action-link") ? style.backgroundColor : surface;
           ctx.fillRect(0, 0, 1, 1);
           const field = el.closest(".record-field");
           if (field) {
@@ -347,7 +344,7 @@ try {
   await expect(
     page
       .getByRole("alert")
-      .filter({ hasText: /Could not record or load runs/ }),
+      .filter({ hasText: /Could not record or load runs|The database is unavailable/ }),
   ).toBeVisible();
   await expect(page.locator(".file-controls")).toHaveAttribute("open", "");
   await page.screenshot({
@@ -359,13 +356,13 @@ try {
     path: out + "/checker-1440-db-down.png",
     fullPage: true,
   });
-  await mongo.start(true);
+  await mongo.start();
   await expect
-    .poll(async () => (await fetch(url + "/api/ready")).status)
+    .poll(async () => (await fetch(url + "/ready")).status)
     .toBe(200);
   await page.getByRole("button", { name: "Run check", exact: true }).click();
   await expect(
-    page.getByRole("button", { name: "Download CSV" }),
+    page.getByRole("button", { name: "Download CSV", exact: true }),
   ).toBeEnabled();
   await page.goto(url);
   const footer = page.locator(".site-footer");
