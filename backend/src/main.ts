@@ -17,14 +17,16 @@ const logger = createLogger(settings);
 const sentry = initSentry(settings);
 const db = openDatabase(settings.mongoUri, settings.mongoDb, logger);
 const { app, worker } = createApp({ settings, db, logger, sentry });
-void db.started.then(() => worker.start());
+let stopping = false;
+void db.started.then(() => {
+  if (!stopping) worker.start();
+});
 
 const server = app.listen(settings.port, settings.host, () =>
   logger.info({ event: "listening", host: settings.host, port: settings.port }, "listening"));
 server.requestTimeout = 30_000;
 server.headersTimeout = 10_000;
 
-let stopping = false;
 async function stop(code: number) {
   if (stopping) return;
   stopping = true;

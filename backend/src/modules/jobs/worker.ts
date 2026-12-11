@@ -83,7 +83,16 @@ export function createWorker(repo: JobRepository, handlers: Record<string, JobHa
     async stop(timeoutMs = 10_000) {
       stopped = true;
       clearTimeout(timer);
-      await Promise.race([Promise.allSettled([...inFlight]), new Promise((resolve) => setTimeout(resolve, timeoutMs))]);
+      if (!inFlight.size) return;
+      let deadline: NodeJS.Timeout | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled([...inFlight]),
+          new Promise<void>((resolve) => { deadline = setTimeout(resolve, timeoutMs); }),
+        ]);
+      } finally {
+        clearTimeout(deadline);
+      }
     },
   };
 }

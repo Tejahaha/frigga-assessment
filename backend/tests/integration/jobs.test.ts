@@ -1,5 +1,5 @@
 // Worker behaviour: claim, backoff retry up to 3 attempts, and recovery of jobs whose worker died.
-import { test, afterAll, beforeAll } from "vitest";
+import { test, afterAll, beforeAll, vi } from "vitest";
 import assert from "node:assert/strict";
 import mongoose, { Types } from "mongoose";
 import { AppError } from "../../src/lib/errors.js";
@@ -18,6 +18,17 @@ const options = { concurrency: 2, maxAttempts: 3, backoffMs: 10, lockMs: 60_000,
 const until = async (check: () => Promise<boolean>) => {
   for (let i = 0; i < 300 && !(await check()); i++) await new Promise((r) => setTimeout(r, 20));
 };
+
+test("stopping an idle worker leaves no drain deadline scheduled", async () => {
+  const worker = createWorker(jobRepository(t.settings, t.db.models), {}, t.logger, options);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await worker.stop();
+    assert.equal(vi.getTimerCount(), 0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test("transient failures retry with backoff; permanent failures stop; at most 2 run at once", async () => {
   const repo = jobRepository(t.settings, t.db.models);
