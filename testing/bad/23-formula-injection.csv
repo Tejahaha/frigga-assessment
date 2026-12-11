@@ -1,0 +1,6 @@
+name,email,note
+Alice,alice@example.test,"=HYPERLINK(""http://evil.test"",""click"")"
+Bob,bob@example.test,+cmd|' /C calc'!A0
+Cara,cara@example.test,@SUM(1+1)
+Dev,dev@example.test,-2+3
+Eve,eve@example.test,	=1+1

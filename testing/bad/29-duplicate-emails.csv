@@ -1,0 +1,5 @@
+name,email,department
+Alice,alice@example.test,Sales
+Alice Two,ALICE@example.test,Finance
+Bob,bob@example.test,Support
+Bob Again, bob@example.test ,Research

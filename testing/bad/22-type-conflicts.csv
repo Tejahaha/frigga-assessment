@@ -1,0 +1,14 @@
+name,email,age,joined
+Member 1,m1@example.test,20,2024-01-15
+Member 2,m2@example.test,21,2024-02-15
+Member 3,m3@example.test,22,2024-03-15
+Member 4,m4@example.test,23,2024-04-15
+Member 5,m5@example.test,24,2024-05-15
+Member 6,m6@example.test,25,2024-06-15
+Member 7,m7@example.test,26,2024-07-15
+Member 8,m8@example.test,27,2024-08-15
+Member 9,m9@example.test,28,2024-09-15
+Member 10,m10@example.test,29,2024-10-15
+Bad Email,not-an-email,31,2024-11-15
+Bad Age,ok@example.test,thirty,2024-12-15
+Bad Date,ok2@example.test,33,2024-02-30

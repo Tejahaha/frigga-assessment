@@ -1,0 +1,16 @@
+name,email,nickname,manager
+Staff 1,staff1@example.test,S0,Dana
+Staff 2,staff2@example.test,,
+Staff 3,staff3@example.test,,
+Staff 4,staff4@example.test,S3,
+Staff 5,staff5@example.test,,Dana
+Staff 6,staff6@example.test,,
+Staff 7,staff7@example.test,S6,
+Staff 8,staff8@example.test,,
+Staff 9,staff9@example.test,,Dana
+Staff 10,staff10@example.test,S9,
+Staff 11,staff11@example.test,,
+Staff 12,staff12@example.test,,
+Staff 13,staff13@example.test,S12,Dana
+Staff 14,staff14@example.test,,
+Staff 15,staff15@example.test,,

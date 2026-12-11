@@ -1,0 +1,6 @@
+name,email
+Multi,"a@example.test, b@example.test"
+Angle,Alice <alice@example.test>
+Inject,"x@example.test
+Bcc: victim@example.test"
+Semi,c@example.test;d@example.test
