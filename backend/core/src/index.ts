@@ -5,7 +5,7 @@
 //   2. readHeaders       first record is the header (rejects headerless and non-comma files)
 //   3. buildColumns      type, evidence and user settings per column (columns.ts)
 //   4. checkRecord       per data row: WRONG_COLUMN_COUNT, DUPLICATE_ROW, REQUIRED, TYPE_CONFLICT, DUPLICATE_VALUE
-//   5. findFormulaCells  header or passing cells a spreadsheet would run as a formula block export
+//   5. Check export eligibility for ambiguous dates and spreadsheet formulas.
 import { parse } from "csv-parse/sync";
 import { AppError } from "./errors.js";
 import { isFormulaRisk } from "./export.js";
@@ -26,13 +26,17 @@ export const LIMITS = {
 export type Issue = {
   /** 1-based column position, or null when the whole row is at fault. */
   position: number | null;
-  code: "WRONG_COLUMN_COUNT" | "DUPLICATE_ROW" | "REQUIRED" | "TYPE_CONFLICT" | "DUPLICATE_VALUE";
+  code: "WRONG_COLUMN_COUNT" | "DUPLICATE_ROW" | "REQUIRED" | "TYPE_CONFLICT" | "DUPLICATE_VALUE" | "INVALID_OPERAND";
   message: string;
   expected?: ColumnType;
   originalRecord?: number;
 };
 /** `record` is the 1-based line number in the file (header is record 1). */
 export type Row = { record: number; cells: string[] };
+export type Dataset = {
+  headers: string[];
+  rows: (Row & { originalWidth?: number; operationIssues?: Issue[] })[];
+};
 /** What is saved to history. Counts only, never row values or column names. */
 export type Summary = {
   id: string;
@@ -50,10 +54,10 @@ export type CheckResult = Omit<Summary, "id" | "createdAt"> & {
   rejected: (Row & { issues: Issue[] })[];
   exportStatus: {
     allowed: boolean;
-    reasons: { record: number; position: number; code: "FORMULA_PREFIX" }[];
+    reasons: { record: number; position: number; code: "FORMULA_PREFIX" | "DATE_ORDER" }[];
   };
 };
-export type Result = Summary & CheckResult;
+export type CheckResponse = CheckResult & { saved: Summary | null };
 
 /** Every record of the file, unfiltered, exactly as the parser read it. */
 export function readRecords(input: Uint8Array): string[][] {
@@ -65,19 +69,33 @@ export function readRecords(input: Uint8Array): string[][] {
 }
 
 export function inspect(input: Uint8Array, overrides: ColumnOverride[] = []): CheckResult {
+  return checkDataset(readDataset(input), overrides);
+}
+
+export function readDataset(input: Uint8Array): Dataset {
   const records = readRecords(input);
   const headers = readHeaders(records[0]);
-  const data = records.slice(1);
-  const columns = buildColumns(headers, data.filter((cells) => cells.length === headers.length), overrides);
+  return {
+    headers,
+    rows: records.slice(1).map((cells, i) => ({
+      record: i + 2,
+      cells,
+      originalWidth: cells.length !== headers.length ? headers.length : undefined,
+    })),
+  };
+}
 
+export function checkDataset({ headers, rows }: Dataset, overrides: ColumnOverride[]): CheckResult {
+  const columns = buildColumns(headers, rows.filter((row) => row.originalWidth === undefined).map((row) => row.cells), overrides);
   const passing: Row[] = [];
   const rejected: CheckResult["rejected"] = [];
   const errorCounts: Record<string, number> = {};
   const seen: Seen = { rows: new Map(), values: new Map() };
 
-  data.forEach((cells, i) => {
-    const record = i + 2; // +1 for 1-based, +1 for the header line
-    const issues = checkRecord(cells, columns, seen, record);
+  rows.forEach(({ cells, record, originalWidth, operationIssues = [] }) => {
+    const issues: Issue[] = originalWidth !== undefined
+      ? [{ position: null, code: "WRONG_COLUMN_COUNT", message: `Expected ${originalWidth} cells, found ${cells.length}.` }]
+      : checkRecord(cells, columns, seen, record, operationIssues);
     if (issues.length === 0) {
       passing.push({ record, cells });
       return;
@@ -88,12 +106,17 @@ export function inspect(input: Uint8Array, overrides: ColumnOverride[] = []): Ch
       errorCounts[code] = (errorCounts[code] ?? 0) + 1;
   });
 
-  const reasons = findFormulaCells([{ record: 1, cells: headers }, ...passing]);
+  const reasons = [
+    ...columns.filter((column) => column.needsDateOrder).map(({ position }) =>
+      ({ record: 1, position, code: "DATE_ORDER" as const }),
+    ),
+    ...findFormulaCells([{ record: 1, cells: headers }, ...passing]),
+  ];
   return {
     templateVersion: "2",
     headers,
     columns,
-    counts: { total: data.length, passed: passing.length, rejected: rejected.length },
+    counts: { total: rows.length, passed: passing.length, rejected: rejected.length },
     errorCounts,
     passing,
     rejected,
@@ -164,17 +187,8 @@ type Seen = {
 };
 
 /** Returns the issues for one data row, and remembers what it saw. */
-function checkRecord(cells: string[], columns: Column[], seen: Seen, record: number): Issue[] {
-  if (cells.length !== columns.length)
-    return [
-      {
-        position: null,
-        code: "WRONG_COLUMN_COUNT",
-        message: `Expected ${columns.length} cells, found ${cells.length}.`,
-      },
-    ];
-
-  const issues: Issue[] = [];
+function checkRecord(cells: string[], columns: Column[], seen: Seen, record: number, operationIssues: Issue[]): Issue[] {
+  const issues = [...operationIssues];
   const rowKey = JSON.stringify(cells);
   const first = seen.rows.get(rowKey);
   if (first === undefined) seen.rows.set(rowKey, record);
@@ -233,3 +247,5 @@ function findFormulaCells(rows: Row[]) {
     ),
   );
 }
+
+export type Result = Summary & CheckResult;

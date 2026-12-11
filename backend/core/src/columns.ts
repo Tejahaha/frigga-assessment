@@ -66,6 +66,17 @@ export function matches(type: ColumnType, value: string, order?: DateOrder): boo
 
 export const isDate = (value: string) => matches("date", value);
 
+/** Normalize an unambiguous date using the same calendar checks as validation. */
+export function toIsoDate(cell: string, order?: DateOrder): string | null {
+  const value = cell.trim();
+  if (!matches("date", value, order)) return null;
+  const parts = SLASHED_DATE.exec(value);
+  if (!parts) return value;
+  if (!order && dateReadings(value).ambiguous) return null;
+  const [day, month] = order === "MDY" ? [parts[3], parts[1]] : [parts[1], parts[3]];
+  return `${parts[4]}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+}
+
 function inferType(label: string, values: string[]): ColumnType {
   const words = label.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/);
   const { textHeaderWords, typedHeaderWords, inference } = appConfig.csv;

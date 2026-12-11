@@ -36,6 +36,7 @@ const REASON_LABELS: Record<Issue["code"], string> = {
   REQUIRED: "Missing required value",
   TYPE_CONFLICT: "Type conflict",
   DUPLICATE_VALUE: "Repeated unique value",
+  INVALID_OPERAND: "Invalid operand",
 };
 
 const columnName = (result: CheckResult, position: number | null) =>
