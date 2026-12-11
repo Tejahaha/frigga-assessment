@@ -1,4 +1,5 @@
-import { useState } from "react";
+/// <reference types="vite/client" />
+import { useLayoutEffect, useRef, useState } from "react";
 import { motion, useReducedMotion, useAnimationControls } from "motion/react";
 import {
   ArrowUpRight,
@@ -12,8 +13,8 @@ import {
 import { Button } from "./components/arc/button/button.js";
 import SegmentedControl from "./components/arc/segmented-control/segmented-control.js";
 import { motionTokens } from "./components/arc/motion-tokens.js";
-import ScrambledText from "./components/ScrambledText.js";
-import GhostFibers from "./components/GhostFibers.js";
+import BrandFibers from "./components/BrandFibers.js";
+import StrokeText from "./components/StrokeText.js";
 import { downloadDemo } from "./download.js";
 
 // Three real records from public/demo.csv, shown in the hero record card (first three columns).
@@ -48,102 +49,64 @@ const examples = {
   },
 } as const;
 type Example = keyof typeof examples;
-const exampleKeys = Object.keys(examples) as Example[];
+const title = "Check your CSV\nbefore import";
+const demoVideo = (import.meta.env.VITE_DEMO_VIDEO_URL as string | undefined)?.trim();
 
 export default function Landing() {
   const [selected, setSelected] = useState<Example>("pass");
   const [error, setError] = useState("");
+  const [demoStatus, setDemoStatus] = useState("");
+  const [demoPending, setDemoPending] = useState(false);
+  const demoRequest = useRef(false);
+  const previousCase = useRef<Example>("pass");
   const reduced = useReducedMotion();
   const controls = useAnimationControls();
   const row = examples[selected];
   const isPass = selected === "pass";
-  const pageNumber = String(exampleKeys.indexOf(selected) + 1).padStart(2, "0");
-
-  // Switch example and replay a short fade-in (instant when reduced motion is on).
-  function select(value: string) {
-    if (value === selected) return;
-    setSelected(value as Example);
-    const reduceNow =
-      reduced || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    void controls.start(
-      reduceNow
-        ? { opacity: 1, y: 0, transition: { duration: 0 } }
-        : {
-            opacity: [0.55, 1],
-            y: [6, 0],
-            transition: {
-              duration: 0.32,
-              ease: [...motionTokens.ease.standard],
-            },
-          },
-    );
-  }
-  function demo() {
-    downloadDemo().catch(() =>
-      setError(
-        "Demo download unavailable. Open the checker to try your own CSV.",
-      ),
-    );
+  useLayoutEffect(() => {
+    if (previousCase.current === selected) return;
+    previousCase.current = selected;
+    controls.stop();
+    if (reduced || window.matchMedia("(prefers-reduced-motion: reduce)").matches) controls.set({ opacity: 1, y: 0 });
+    else void controls.start({ opacity: [.83, 1], y: 0, transition: { duration: motionTokens.duration.feedback, ease: [...motionTokens.ease.standard] } });
+  }, [selected, reduced, controls]);
+  async function demo() {
+    if (demoRequest.current) return;
+    demoRequest.current = true;
+    setDemoPending(true);
+    setError("");
+    setDemoStatus("");
+    try {
+      await downloadDemo();
+      setDemoStatus("Demo CSV downloaded.");
+    } catch {
+      setError("Demo download unavailable. Open the checker to try your own CSV.");
+    } finally {
+      demoRequest.current = false;
+      setDemoPending(false);
+    }
   }
   return (
     <main id="main-content">
       <section className="hero-viewport relative isolate" aria-labelledby="landing-title">
         <div className="hero-fibers" aria-hidden="true">
-          <GhostFibers
-            glowColor={"#7897ff"}
-            secondaryColor={"#58bfb5"}
-            lineColor={"#c9dcff"}
-            gradient="across"
-            layers={3}
-            threads={48}
-            density={0.7}
-            twist={1.6}
-            waves={1.2}
-            volume={0.7}
-            spread={1.25}
-            fiberStyle={"dots"}
-            depthOfField={0.85}
-            thickness={1}
-            foldGlow={1.3}
-            hoverEffect="none"
-            pulseOnClick={false}
-            particles={0.18}
-            sparkle={0.15}
-            glow={0.35}
-            grain={0.025}
-            speed={0.35}
-            dpr={1}
-            intro
-            mouseInteraction
-          />
+          <BrandFibers intro />
         </div>
-        <div className="hero page-container grid grid-cols-[minmax(0,0.95fr)_minmax(0,1.05fr)] items-center gap-12 pt-[88px] pb-[112px] max-[1100px]:gap-8 max-[1100px]:pt-16 max-[1100px]:pb-20 max-[800px]:grid-cols-1 max-[800px]:gap-10 max-[800px]:pt-12 max-[800px]:pb-16 max-[520px]:pt-9">
+        <div className="hero page-container">
           <div className="hero-copy">
-            <h1 id="landing-title">
-              <ScrambledText
-                as="span"
-                className="hero-title-line"
-                effect="scramble"
-                radius={100}
-                duration={0.9}
-                speed={0.5}
-                scrambleChars=".:"
-                clickBurst
-                intro
-              >
-                {"Check your CSV\nbefore import"}
-              </ScrambledText>
+            <h1 id="landing-title" tabIndex={-1}>
+              <StrokeText className="hero-title-line" text={title} hoverRedraw />
             </h1>
             <p>
               Catch broken rows, invalid values and duplicates before import.
             </p>
-            <div className="hero-actions flex flex-wrap items-center gap-3 mt-8 max-[520px]:gap-2 max-[520px]:mt-7 max-[520px]:items-stretch">
-              <a className="action-link inline-flex h-12 items-center justify-center gap-5 rounded-[var(--radius-control)] border border-app-primary bg-app-primary px-6 text-[length:var(--text-base)] font-medium text-app-primary-foreground shadow-[var(--shadow-primary-action)] transition-[background-color,box-shadow,transform] duration-[var(--duration-fast)] ease-[var(--ease-standard)] hover:-translate-y-px hover:bg-app-primary-strong hover:shadow-[var(--shadow-primary-action-hover)] hover:no-underline max-[520px]:w-full max-[520px]:justify-between" href="/check">
+            <div className="hero-actions">
+              <a className="action-link" href="/check">
                 Open checker{" "}
-                <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
+                <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden="true" />
               </a>
               <div className="demo-action flex flex-col items-start gap-1 max-[520px]:w-full max-[520px]:items-stretch">
-                <Button className="max-[520px]:w-full" variant="secondary" onClick={demo}>
+                <Button size="lg" className="max-[520px]:w-full" variant="secondary" aria-busy={demoPending} aria-disabled={demoPending} onClick={() => void demo()}>
                   Download 100-row demo CSV{" "}
                   <ArrowDownToLine
                     size={16}
@@ -151,9 +114,10 @@ export default function Landing() {
                     aria-hidden="true"
                   />
                 </Button>
-                <span className="px-3 text-app-muted text-[length:var(--text-xs)] max-[520px]:text-center">Fictional sample data</span>
+                <span className="demo-label">Fictional sample data</span>
               </div>
             </div>
+            {demoStatus && <p className="demo-label" role="status">{demoStatus}</p>}
             {error && (
               <p role="alert" className="error">
                 {error}
@@ -167,7 +131,6 @@ export default function Landing() {
             <div className="record-caption">
               <FileText size={16} strokeWidth={1.5} aria-hidden="true" />
               <span>Example from the demo CSV</span>
-              <span className="record-page">{pageNumber} / 03</span>
             </div>
             <div className="record-sheet" data-case={selected}>
               <div className="record-heading">
@@ -264,7 +227,7 @@ export default function Landing() {
               <SegmentedControl
                 label="Demo record example"
                 value={selected}
-                onValueChange={select}
+                onValueChange={(value) => setSelected(value as Example)}
                 options={[
                   { value: "pass", label: "Passing" },
                   { value: "invalid", label: "Invalid email" },
@@ -279,17 +242,19 @@ export default function Landing() {
           </div>
         </div>
       </section>
+      {demoVideo && (
+        <section className="demo-film page-container" aria-label="CSV Preflight video demonstration">
+          <video controls playsInline preload="none" src={demoVideo} aria-label="CSV Preflight demo video" />
+        </section>
+      )}
       <section
         id="how-it-works"
         className="workflow page-container border-t border-app-border pt-20 pb-24 max-[800px]:py-16"
         aria-labelledby="workflow-title"
       >
         <div className="section-heading">
-          <h2 id="workflow-title">A clearer handoff for your data.</h2>
-          <p>
-            Start with a familiar dataset, understand what needs attention, and
-            carry the passing rows into a spreadsheet or model workflow.
-          </p>
+          <h2 id="workflow-title">From raw rows to ready data.</h2>
+          <p>Check a CSV, resolve flagged records, then take the passing rows to your next tool.</p>
         </div>
         <div className="workflow-visual relative isolate mt-12 min-h-[360px] overflow-hidden rounded-app-panel border border-app-border bg-app-surface max-[800px]:mt-9 max-[520px]:mt-7 max-[520px]:min-h-[340px]">
           <img
@@ -299,9 +264,7 @@ export default function Landing() {
             width="1536"
             height="1024"
           />
-          <div className="workflow-overlay flex min-h-inherit flex-col items-center justify-center px-[12%] py-12 text-center [text-wrap:balance] max-[520px]:px-[8%] max-[520px]:py-8">
-            <p className="workflow-kicker">CSV PREFLIGHT</p>
-            <h3>From raw rows to ready data.</h3>
+          <div className="workflow-overlay absolute inset-0 grid place-items-center px-[12%] text-center [text-wrap:balance] max-[520px]:px-[8%]">
             <p className="workflow-stages">
               Choose a file <span aria-hidden="true">·</span> Review flagged
               rows <span aria-hidden="true">·</span> Export passing records
@@ -316,12 +279,9 @@ export default function Landing() {
         <div className="privacy-message flex items-start gap-5 max-[520px]:gap-4">
           <ShieldCheck size={28} strokeWidth={1.5} aria-hidden="true" />
           <div>
-            <h2 id="privacy-title">A check, without a data trail</h2>
+            <h2 id="privacy-title">What Preflight keeps</h2>
             <p>
-              This local server checks rows in memory. Only counts are saved.
-              <br />
-              Passing these checks does not guarantee an importer will accept
-              the file.
+              Your check history stores summary counts. Working files stay in your tab. Import and comparison jobs can use encrypted temporary copies.
             </p>
           </div>
         </div>
@@ -341,7 +301,7 @@ export default function Landing() {
         </dl>
       </section>
       <div className="closing-link page-container flex items-center justify-between py-12 max-[520px]:items-start max-[520px]:flex-col max-[520px]:gap-4 max-[520px]:py-8">
-        <p>Ready for a clearer handoff?</p>
+        <p>Check a file before your next import.</p>
         <a href="/check">
           Open checker{" "}
           <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />

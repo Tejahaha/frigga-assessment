@@ -1,0 +1,42 @@
+.stroke-text {
+  position: relative;
+}
+
+.stroke-text-fallback {
+  white-space: inherit;
+}
+
+.stroke-text[data-ready] .stroke-text-fallback {
+  opacity: 0;
+}
+
+.stroke-text-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  visibility: hidden;
+  font: inherit;
+  letter-spacing: inherit;
+  pointer-events: none;
+}
+
+.stroke-text[data-ready] .stroke-text-art {
+  visibility: visible;
+}
+
+.stroke-text-art text {
+  font: inherit;
+  letter-spacing: inherit;
+  white-space: pre;
+}
+
+.stroke-text-outline {
+  opacity: .7;
+}
+
+@media (forced-colors: active) {
+  .stroke-text[data-ready] .stroke-text-art { visibility: hidden; }
+  .stroke-text[data-ready] .stroke-text-fallback { opacity: 1; }
+}

@@ -30,3 +30,21 @@
   transform: translateX(-50%);
   white-space: pre;
 }
+
+.scrambled-text-glyph.is-glitching {
+  background-image: linear-gradient(
+    112deg,
+    var(--glyph-glitch-blue, #1e3fd8) 0% 22%,
+    #38bdf8 24% 39%,
+    #a5d8ff 41% 57%,
+    #f6f8ff 66% 100%
+  );
+  background-size: 320% 100%;
+  background-position: var(--glyph-ink-progress, 0%) 50%;
+  background-clip: text;
+  color: transparent;
+}
+
+@media (forced-colors: active) {
+  .scrambled-text-glyph.is-glitching { color: CanvasText; }
+}

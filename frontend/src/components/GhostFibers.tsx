@@ -109,6 +109,8 @@ type Camera = { eye: number[]; viewProj: number[]; orient: number[] };
 type Nearest = { gap: number; s: number; ribbon: number; depth: number };
 
 const MAX_RENDER_DIM = 2400;
+const MAX_RENDER_PIXELS = 720_000;
+const FRAME_STEP = 1000 / 60;
 const BLOOM_LEVELS = 5;
 const INTRO_SECONDS = 2.6;
 const CAMERA = 7.5;
@@ -769,6 +771,7 @@ const GhostFibers = ({
     dpr,
   };
   const settingsRef = useRef(settings);
+  const renderedSettings = useRef(settings);
   settingsRef.current = settings;
 
   useEffect(() => {
@@ -988,18 +991,19 @@ const GhostFibers = ({
       return best;
     };
 
-    const resize = () => {
+    const resize = (initial = false) => {
       const s = settingsRef.current;
       const width = Math.max(1, container.clientWidth);
       const height = Math.max(1, container.clientHeight);
       const baseDpr = Math.min(s.dpr || window.devicePixelRatio || 1, 2);
-      const longest = Math.max(width, height) * baseDpr;
-      const ratio =
-        longest > MAX_RENDER_DIM
-          ? (baseDpr * MAX_RENDER_DIM) / longest
-          : baseDpr;
+      const ratio = Math.min(
+        baseDpr,
+        MAX_RENDER_DIM / Math.max(width, height),
+        Math.sqrt(MAX_RENDER_PIXELS / (width * height)),
+      );
       const pixelWidth = Math.max(1, Math.round(width * ratio));
       const pixelHeight = Math.max(1, Math.round(height * ratio));
+      if (!initial && state.width === width && state.height === height && canvas.width === pixelWidth && canvas.height === pixelHeight) return;
       if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
         canvas.width = pixelWidth;
         canvas.height = pixelHeight;
@@ -1219,6 +1223,10 @@ const GhostFibers = ({
       if (!alive || !visible || document.hidden || contextLost) return;
       const s = settingsRef.current;
       const elapsed = last ? (now - last) / 1000 : 1 / 60;
+      if (last && !reduce && now - last < FRAME_STEP - 2) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       const dt = Math.min(0.05, elapsed);
       last = now;
       const moving = !s.paused && !reduce;
@@ -1364,7 +1372,7 @@ const GhostFibers = ({
       if (alive) setContextVersion((version) => version + 1);
     };
 
-    const resizeObserver = new ResizeObserver(resize);
+    const resizeObserver = new ResizeObserver(() => resize());
     resizeObserver.observe(container);
     const intersection = new IntersectionObserver((entries) => {
       visible = entries.some((entry) => entry.isIntersecting);
@@ -1381,7 +1389,7 @@ const GhostFibers = ({
     motionPreference.addEventListener("change", onMotionChange);
     canvas.addEventListener("webglcontextlost", onContextLost);
     canvas.addEventListener("webglcontextrestored", onContextRestored);
-    resize();
+    resize(true);
     canvas.dataset.renderer = "ready";
     wake();
 
@@ -1422,7 +1430,11 @@ const GhostFibers = ({
   }, [contextVersion]);
 
   useEffect(() => {
-    wakeRef.current?.();
+    const current = settingsRef.current;
+    if (Object.keys(current).some((key) => current[key as keyof typeof current] !== renderedSettings.current[key as keyof typeof current])) {
+      renderedSettings.current = current;
+      wakeRef.current?.();
+    }
   });
 
   const { className = "", ...attributes } = rest;

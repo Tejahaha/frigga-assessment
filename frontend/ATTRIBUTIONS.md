@@ -16,4 +16,8 @@ React Bits BlurText, AnimatedContent, BounceCards and Grainient were inspected t
 
 React Bits **ScrambledText** was then integrated at the user's request from their full supplied TypeScript source. Credit: Tom Miller / creativeocean, https://codepen.io/creativeocean/pen/NPWLwJM. Local adaptations preserve heading semantics and typography, add explicit glyph positioning and complete live reduced-motion handling. GSAP3.15.1 is installed in the web workspace; preserve its included license.
 
+The landing headline now uses the mount, stroke draw, and wipe variant of React Bits **StrokeText** from the TypeScript source supplied by the user. The adaptation inherits the landing typography and moves the supplied electric-blue palette through the SVG wipe.
+
 React Bits **GhostFibers** was subsequently integrated only in the landing hero at the user's request. Source: https://github.com/DavidHDev/react-bits/tree/main/src/ts-tailwind/Backgrounds/GhostFibers (matching the supplied WebGL2 renderer). Preserve upstream attribution/license when distributing. Local changes: scoped CSS instead of Tailwind classes, theme integration, live reduced-motion preference, partial-initialization cleanup and WebGL context recovery. No new runtime package is needed.
+
+The landing and auth fallback asset `public/fibers-still.webp` is a still rendered from the existing themed GhostFibers canvas under reduced motion. It shares the upstream attribution above.

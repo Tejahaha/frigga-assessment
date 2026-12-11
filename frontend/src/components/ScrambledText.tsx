@@ -77,6 +77,7 @@ export default function ScrambledText({
   const rootRef = useRef<HTMLElement | null>(null);
   const textRef = useRef<HTMLSpanElement>(null);
   const resetRef = useRef<() => void>(() => {});
+  const introStarted = useRef(false);
   const settings = {
     radius,
     duration,
@@ -91,16 +92,13 @@ export default function ScrambledText({
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const textKey = typeof children === "string" ? children : undefined;
-  const [fontsReady, setFontsReady] = useState(
-    () =>
-      typeof document === "undefined" ||
-      !document.fonts ||
-      document.fonts.status === "loaded",
-  );
   const [reduced, setReduced] = useState(
     () =>
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [fontsReady, setFontsReady] = useState(
+    () => typeof document === "undefined" || document.fonts.status === "loaded",
   );
   useEffect(() => {
     const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -111,17 +109,11 @@ export default function ScrambledText({
   }, []);
   useEffect(() => {
     if (fontsReady) return;
-    let live = true;
-    document.fonts.ready
-      .then(() => {
-        if (live) setFontsReady(true);
-      })
-      .catch(() => {
-        if (live) setFontsReady(true);
-      });
-    return () => {
-      live = false;
-    };
+    let active = true;
+    void document.fonts.ready.then(() => {
+      if (active) setFontsReady(true);
+    });
+    return () => { active = false; };
   }, [fontsReady]);
 
   useIsomorphicLayoutEffect(() => {
@@ -165,13 +157,7 @@ export default function ScrambledText({
     let moveFrame = 0;
     let decode: gsap.core.Timeline | null = null;
     let observer: IntersectionObserver | null = null;
-    const scramble = (
-      index: number,
-      length: number,
-      // A one-character scramble otherwise reveals at half its duration and
-      // can disappear between paints on a busy renderer. Keep a visible hold.
-      revealDelay = length * 0.75,
-    ): gsap.TweenVars => {
+    const scramble = (index: number, length: number, revealDelay = 0): gsap.TweenVars => {
       const { speed, scrambleChars, scrambleColor } = settingsRef.current;
       const glyph = glyphs[index];
       return {
@@ -184,35 +170,37 @@ export default function ScrambledText({
           speed,
           revealDelay,
         },
-        onUpdate: () => {
-          glyph.style.color =
-            scrambleColor && glyph.textContent !== originals[index]
-              ? scrambleColor
-              : "";
+        onStart: () => {
+          if (scrambleColor) glyph.style.setProperty("--glyph-glitch-blue", scrambleColor);
+          glyph.classList.add("is-glitching");
         },
+        onUpdate(this: gsap.core.Tween) {
+          glyph.style.setProperty("--glyph-ink-progress", `${this.progress() * 100}%`);
+        },
+        onComplete: () => glyph.classList.remove("is-glitching"),
       };
     };
-    if (intro && !preference.matches) {
+    if (intro && !introStarted.current && !preference.matches) {
       const introLength = settingsRef.current.duration;
-      const timeline = gsap.timeline({ paused: true });
+      const timeline = gsap.timeline({
+        paused: true,
+        onComplete: () => { delete root.dataset.revealing; },
+      });
       glyphs.forEach((glyph, index) => {
-        const reveal =
-          0.15 +
-          introLength * (0.75 * (index / glyphs.length) + 0.25 * Math.random());
+        const reveal = 0.15 + introLength *
+          (0.75 * (index / glyphs.length) + 0.25 * Math.random());
         timeline.to(glyph, scramble(index, reveal + 0.1, reveal), 0);
       });
       timeline.time(0.001);
-      const io = new IntersectionObserver(
-        ([entry]) => {
-          if (!entry.isIntersecting) return;
-          io.disconnect();
-          if (!preference.matches) timeline.play();
-        },
-        { rootMargin: "0px 0px -10% 0px" },
-      );
-      io.observe(root);
+      observer = new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting || preference.matches) return;
+        observer?.disconnect();
+        introStarted.current = true;
+        root.dataset.revealing = "true";
+        timeline.play();
+      }, { rootMargin: "0px 0px -10% 0px" });
+      observer.observe(root);
       decode = timeline;
-      observer = io;
     }
     const offsetOf = (el: HTMLElement): [number, number] => {
       let x = 0,
@@ -369,8 +357,7 @@ export default function ScrambledText({
       glyphs.forEach((glyph, index) => {
         const p = points[index],
           dist = Math.hypot(pointer.x - p.x, pointer.y - p.y);
-        if (dist < radius)
-          gsap.to(glyph, scramble(index, duration * (1 - dist / radius)));
+        if (dist < radius) gsap.to(glyph, scramble(index, duration * (1 - dist / radius)));
       });
     };
     const handleEnter = () => {
@@ -404,8 +391,7 @@ export default function ScrambledText({
       if (!measured) measure();
       const [x, y] = toLocal(e);
       let reach = 0;
-      for (const p of points)
-        reach = Math.max(reach, Math.hypot(p.x - x, p.y - y));
+      for (const point of points) reach = Math.max(reach, Math.hypot(point.x - x, point.y - y));
       reach += fontPx;
       if (waves.length > 3) waves.shift();
       waves.push({
@@ -428,8 +414,9 @@ export default function ScrambledText({
       last = 0;
       pointer.inside = false;
       waves.length = 0;
-      decode?.kill();
       observer?.disconnect();
+      decode?.kill();
+      delete root.dataset.revealing;
       gsap.killTweensOf(glyphs);
       points.forEach((p) => {
         p.energy = 0;
@@ -439,13 +426,15 @@ export default function ScrambledText({
       chars.forEach((_, i) => {
         clear(i);
         glyphs[i].textContent = originals[i];
-        glyphs[i].style.color = "";
+        glyphs[i].style.removeProperty("--glyph-ink-progress");
+        glyphs[i].classList.remove("is-glitching");
       });
     };
     const resize = new ResizeObserver(() => {
       measured = false;
     });
     resize.observe(root);
+    void document.fonts.ready.then(() => { measured = false; });
     root.addEventListener("pointerenter", handleEnter);
     root.addEventListener("pointermove", handleMove);
     root.addEventListener("pointerleave", handleLeave);
@@ -462,7 +451,6 @@ export default function ScrambledText({
     };
   }, [intro, textKey, fontsReady, reduced]);
 
-  // Do not cancel the intro on initial mount; reset only on effect changes.
   const previousEffect = useRef(effect);
   useIsomorphicLayoutEffect(() => {
     if (previousEffect.current !== effect) resetRef.current();
