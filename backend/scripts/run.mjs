@@ -19,7 +19,11 @@ const compile = spawnSync(
 if (compile.status !== 0) process.exit(compile.status ?? 1);
 const tasks = {
   mongo: [".runtime/compiled/backend/scripts/local-mongo.js"],
-  unit: ["--test", ".runtime/compiled/backend/tests/unit.test.js"],
+  unit: [
+    "--test",
+    ".runtime/compiled/backend/tests/unit.test.js",
+    ".runtime/compiled/backend/tests/env.test.js",
+  ],
   integration: [
     "--test",
     ".runtime/compiled/backend/tests/integration.test.js",
