@@ -31,3 +31,4 @@ playwright-report/
 Thumbs.db
 *.swp
 *.tmp
+/AnyCSV README.md
