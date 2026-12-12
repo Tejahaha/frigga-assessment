@@ -25,25 +25,6 @@ a {
   text-decoration: none;
 }
 
-.hero-actions .action-link {
-  color: var(--color-primary-foreground);
-  display: inline-flex;
-  justify-content: center;
-  align-items: center;
-  gap: 16px;
-  min-height: var(--control-height-lg);
-  padding-inline: 22px;
-  border-radius: var(--radius-control);
-  background: var(--accent);
-  font-size: var(--text-base);
-  font-weight: 500;
-  transition: background var(--duration-fast) var(--ease-standard), scale var(--duration-fast) var(--ease-standard);
-}
-.hero-actions .action-link:hover { background: var(--accent-strong); text-decoration: none; }
-.hero-actions .action-link:active { background: var(--accent-strong); scale: .985; transition-duration: var(--duration-instant); }
-.hero-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; margin-top: 32px; }
-.demo-label { color: var(--text-muted); font-size: var(--text-xs); }
-.hero-title-line { display: block; white-space: normal; }
 .site-header {
   position: sticky;
   top: 0;
@@ -85,8 +66,6 @@ a {
 .site-header .brand { min-height: var(--control-height-md); }
 .brand:hover { text-decoration: none; }
 .brand-fibers { position: relative; width: 100%; height: 100%; }
-.brand-fibers::before { content: ""; position: absolute; inset: 0; background: url("/branding/backgrounds/fibers-still.webp") center / cover no-repeat; transition: opacity var(--duration-standard) var(--ease-enter); }
-.brand-fibers:has(canvas[data-renderer="ready"])::before { opacity: 0; }
 .brand-fibers canvas { opacity: 0; transition: opacity var(--duration-standard) var(--ease-enter); }
 .brand-fibers canvas[data-renderer="ready"] { opacity: 1; }
 @media (max-width: 700px) {
@@ -96,16 +75,12 @@ a {
 @media (max-width: 520px) {
   .site-header { flex-wrap: wrap; gap: 0 12px; padding-block: 8px; }
   .site-nav { gap: 0 10px; }
-  .hero-actions { gap: 8px; margin-top: 24px; }
-  .hero-actions .action-link, .hero-actions .demo-action { width: 100%; }
-  .hero-actions .action-link { justify-content: space-between; }
 }
 @media (max-width: 375px) {
   .site-nav { gap: 0 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hero-actions .action-link:active { scale: 1; }
-  .brand-fibers::before, .brand-fibers canvas, .hero-actions .action-link { transition: none; }
+  .brand-fibers canvas { transition: none; }
 }
 a:hover {
   text-decoration: underline;
@@ -156,51 +131,6 @@ main {
   font-size: var(--text-sm);
   color: var(--text-secondary);
 }
-.hero-viewport { container-type: inline-size; }
-.hero {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr); /* lets the wider video overflow the column evenly */
-  justify-items: center;
-  gap: clamp(48px, 7vw, 104px);
-  padding-block: clamp(48px, 8vw, 112px) clamp(80px, 11vw, 160px);
-}
-.hero-copy { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; inline-size: 100%; min-inline-size: 0; text-align: center; }
-.hero-viewport .hero-fibers {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  overflow: hidden;
-  opacity: 0.6;
-}
-.hero h1 {
-  inline-size: calc(100cqw - clamp(32px, 5cqw, 96px));
-  font-family: var(--font-display);
-  font-size: clamp(2.125rem, 7.05cqw, 16rem);
-  font-weight: 700;
-  line-height: .98;
-  letter-spacing: -.065em;
-  text-wrap: balance;
-  margin-block-end: clamp(20px, 3vw, 36px);
-}
-.hero-copy > p:first-of-type {
-  font-size: var(--text-xl);
-  max-width: 50ch;
-  line-height: 1.55;
-}
-.hero .hero-actions { justify-content: center; }
-.hero-footnote {
-  font-size: var(--text-xs);
-  margin-top: 28px;
-}
-.stories { padding-block: 0 96px; }
-.stories h2 { font-size: var(--display-section); line-height: 1.13; }
-.stories > p { margin-top: 12px; color: var(--text-secondary); }
-.stories ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 12px; margin: 32px 0 0; padding: 0; list-style: none; }
-.stories a { display: grid; align-content: start; gap: 8px; height: 100%; padding: 20px; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); transition: border-color var(--duration-fast) var(--ease-standard); }
-.stories a:hover { border-color: var(--accent); text-decoration: none; }
-.stories strong { font-size: var(--text-lg); font-weight: 500; }
-.stories span { color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.5; }
 .section-heading {
   display: flex;
   align-items: flex-end;
@@ -457,13 +387,6 @@ select {
   top: 12px;
 }
 @media (max-width: 800px) {
-  .hero h1 {
-    font-size: clamp(2.125rem, 13.05cqw, 6.5rem);
-  }
-  .hero-title-line { white-space: pre-line; }
-  .hero-copy > p:first-of-type {
-    max-width: 37ch;
-  }
   .section-heading {
     align-items: flex-start;
     flex-direction: column;
@@ -503,14 +426,6 @@ select {
   }
   .nav-link {
     font-size: var(--text-xs);
-  }
-  .hero .hero-actions { width: min(100%, 360px); }
-  .hero .demo-label { text-align: center; }
-  .hero-copy > p:first-of-type {
-    font-size: var(--text-lg);
-  }
-  .hero-footnote {
-    margin-top: 20px;
   }
   .section-heading h2 {
     font-size: 28px;
@@ -651,9 +566,6 @@ select {
   .file-control-body > button {
     max-width: 100%;
   }
-  .hero-footnote {
-    margin-top: 12px;
-  }
 }
 @media (max-width: 360px) {
   .brand {
@@ -745,75 +657,4 @@ select {
     background: none;
     color: CanvasText;
   }
-}
-
-/* LaunchCover window composition with a live native player. */
-/* Smoky glass in the fibers' periwinkle and teal. The texture is transparent, so the hero background
-   carries through the frame, and the wide glow seats it on the page. */
-.launch-video-cover {
-  width: min(1320px, 100cqw - clamp(32px, 5cqw, 96px));
-  padding: 28px;
-  border-radius: 40px;
-  background: url("/landing/posters/video-stage.webp") center / 100% 100%, color-mix(in srgb, var(--surface) 55%, transparent);
-  backdrop-filter: blur(14px);
-  box-shadow: inset 0 0 0 1px rgb(166 186 255 / .13), 0 0 140px -20px rgb(120 151 255 / .2);
-}
-.launch-video-frame {
-  position: relative;
-  padding: 5px;
-  border-radius: 16px;
-  background: #0B0C0E;
-  box-shadow: 0 18px 44px rgb(0 0 0 / .24), inset 0 0 0 1px rgb(255 255 255 / .09);
-}
-.launch-video-frame video {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 12px;
-  object-fit: contain;
-  background: #0B0C0E;
-}
-/* Covers the poster: dims it so the white button is the brightest thing, and makes all of it clickable. */
-.launch-video-play {
-  position: absolute;
-  inset: 5px;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  background: rgb(11 12 14 / .5);
-  cursor: pointer;
-  transition: background var(--duration-standard) var(--ease-enter);
-}
-.launch-video-play span {
-  display: grid;
-  place-items: center;
-  width: 92px;
-  height: 92px;
-  border-radius: 50%;
-  background: #fff;
-  color: #0b0c0e;
-  animation: play-ring 2.4s ease-out infinite;
-  transition: scale var(--duration-standard) var(--ease-enter);
-}
-.launch-video-play svg { width: 34px; height: 34px; translate: 2px 0; }
-.launch-video-play:hover { background: rgb(11 12 14 / .38); }
-.launch-video-play:hover span { scale: 1.06; }
-@keyframes play-ring {
-  from { box-shadow: 0 0 0 0 rgb(255 255 255 / .4); }
-  70%, to { box-shadow: 0 0 0 28px rgb(255 255 255 / 0); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .launch-video-play, .launch-video-play span { animation: none; transition: none; }
-}
-.launch-video-error { margin-top: 12px; color: #fff; font-size: var(--text-sm); }
-@media (max-width: 1100px) {
-  .launch-video-cover { padding: 20px; }
-}
-@media (max-width: 520px) {
-  .launch-video-cover { padding: 14px; border-radius: 20px; }
-  .launch-video-play { inset: 3px; border-radius: 10px; }
-  .launch-video-play span { width: 60px; height: 60px; }
-  .launch-video-play svg { width: 22px; height: 22px; }
-  .launch-video-frame { padding: 3px; border-radius: 12px; }
-  .launch-video-frame video { border-radius: 10px; }
 }

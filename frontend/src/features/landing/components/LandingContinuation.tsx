@@ -1,6 +1,6 @@
 import { csvPolicy } from "../../../shared/csv/csv.policy.js";
 import { rateLimitPolicy } from "../rateLimit.policy.js";
-import { ArrowUpRight, Check, FileCheck2, LockKeyhole, Mail, ArrowDownToLine } from "lucide-react";
+import { ArrowRight, Check, FileCheck2, LockKeyhole, Mail, ArrowDownToLine } from "lucide-react";
 
 import Logo from "../../../shared/branding/Logo.js";
 import "../styles/landing-continuation.css";
@@ -10,10 +10,16 @@ const limits = csvPolicy;
 const rates = rateLimitPolicy;
 const minutes = (ms: number) => ms / 60_000;
 
+const exampleIssues = [
+  { record: 3, candidate: "Daniel Okafor", value: "daniel.okafor@northwind", issue: "Invalid email format" },
+  { record: 5, candidate: "Priya Shah", value: "Matches record 2", issue: "Duplicate record" },
+  { record: 6, candidate: "Sam Lee", value: "Applied date is empty", issue: "Missing required value" },
+];
+
 const engineering = [
   {
     title: "A clear path through the system",
-    text: "A React interface talks to a versioned Express API. Routes, controllers, services and repositories each have a distinct job. CSV parsing, validation, fixes and export live in a pure rules engine, separate from HTTP and database code. Shared strict schemas keep request validation consistent between the browser and server.",
+    text: "A React interface talks to a versioned Express API. Routes, controllers, services and repositories each have a distinct job. CSV parsing, validation, fixes and export live in a pure rules engine, separate from HTTP and database code. The browser checks form entries, and the API validates each request independently.",
   },
   {
     title: "Account-scoped MongoDB storage",
@@ -55,91 +61,301 @@ export default function LandingContinuation() {
     <div className="landing-continuation page-container">
       <section id="how-it-works" className="lc-section" aria-labelledby="workflow-title">
         <div className="lc-heading">
-          <h2 id="workflow-title">A clearer path from CSV to import.</h2>
-          <p>A file can look fine in a spreadsheet and still fail at the next step. See what needs attention before you send it on.</p>
+          <h2 id="workflow-title">How AnyCSV checks your file</h2>
+          <p>
+            A spreadsheet can hide a missing field or a repeated row. AnyCSV shows you which records need
+            a second look.
+          </p>
         </div>
         <ol className="lc-steps">
-          <li><span className="lc-step-number">1</span><h3>Choose your file</h3><p>Open a headered CSV. AnyCSV reads the rows and checks the values against your column rules.</p></li>
-          <li><span className="lc-step-number">2</span><h3>Review what needs attention</h3><p>See passing and rejected counts, then follow each issue to its record and column.</p></li>
-          <li><span className="lc-step-number">3</span><h3>Take the passing rows</h3><p>Apply the fixes you choose, recheck the working copy, and download the rows that pass.</p></li>
+          <li>
+            <span className="lc-step-number">1</span>
+            <h3>Choose your file</h3>
+            <p>
+              Open a comma-separated CSV with a header row. AnyCSV checks each value against your column
+              rules.
+            </p>
+          </li>
+          <li>
+            <span className="lc-step-number">2</span>
+            <h3>Review rejected rows</h3>
+            <p>See passing and rejected counts, then follow each issue to its record and column.</p>
+          </li>
+          <li>
+            <span className="lc-step-number">3</span>
+            <h3>Download passing rows</h3>
+            <p>Apply the fixes you choose, recheck the working copy, and download the rows that pass.</p>
+          </li>
         </ol>
+        <figure className="lc-demo" aria-labelledby="usage-demo-title">
+          <figcaption>
+            <h3 id="usage-demo-title">Watch how to use AnyCSV</h3>
+            <p>Follow along with a recording of the website</p>
+          </figcaption>
+          <video
+            controls
+            playsInline
+            preload="none"
+            aria-label="How to use AnyCSV"
+            src={`${import.meta.env.BASE_URL}landing/videos/demo.mp4`}
+          >
+            <a href={`${import.meta.env.BASE_URL}landing/videos/demo.mp4`}>Download the usage demo</a>
+          </video>
+        </figure>
         <figure className="lc-sample">
-          <figcaption><span><FileCheck2 size={18} aria-hidden="true" /> Every issue has a place</span><span>Illustrative hiring data</span></figcaption>
-          <div className="lc-table-scroll" tabIndex={0} role="region" aria-label="Example CSV issues">
-            <table>
-              <thead><tr><th scope="col">Record</th><th scope="col">Candidate</th><th scope="col">Value to review</th><th scope="col">What needs attention</th></tr></thead>
-              <tbody>
-                <tr><td>3</td><th scope="row">Daniel Okafor</th><td><code>daniel@northwind</code></td><td><span className="lc-issue">Invalid email format</span></td></tr>
-                <tr><td>5</td><th scope="row">Priya Shah</th><td>Same values as record 2</td><td><span className="lc-issue">Duplicate record</span></td></tr>
-                <tr><td>6</td><th scope="row">Sam Lee</th><td>Applied date is empty</td><td><span className="lc-issue">Missing required value</span></td></tr>
-              </tbody>
-            </table>
-          </div>
-          <p className="lc-example-note">Required fields and value types depend on your selected column rules. Examples are fictional.</p>
+          <figcaption>
+            <span>
+              <FileCheck2 aria-hidden="true" /> Rejected rows
+            </span>
+            <span>Example hiring data</span>
+          </figcaption>
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Record</th>
+                <th scope="col">Candidate</th>
+                <th scope="col">Value to review</th>
+                <th scope="col">Reason</th>
+              </tr>
+            </thead>
+            <tbody>
+              {exampleIssues.map(({ record, candidate, value, issue }) => (
+                <tr key={record}>
+                  <td>{record}</td>
+                  <th scope="row">{candidate}</th>
+                  <td>{value}</td>
+                  <td className="lc-issue">{issue}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <dl className="lc-mobile-issues">
+            {exampleIssues.map(({ record, candidate, value, issue }) => (
+              <div key={record}>
+                <dt>
+                  Record {record} · {candidate}
+                </dt>
+                <dd>{value}</dd>
+                <dd className="lc-issue">{issue}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="lc-example-note">
+            Required fields and value types depend on your selected column rules. Examples are fictional.
+          </p>
         </figure>
       </section>
 
       <section id="working-copy" className="lc-section lc-split" aria-labelledby="working-title">
         <div className="lc-heading">
-          <h2 id="working-title">Make changes.<br />Keep your original.</h2>
-          <p>Your original stays available as an unchanged download. Preview fixes on a working copy, apply what you need, and undo a fix if you change your mind.</p>
+          <h2 id="working-title">Edit a copy and keep your original</h2>
+          <p>
+            Preview each fix before you apply it. You can undo changes or download the original file
+            exactly as you uploaded it.
+          </p>
           <ul className="lc-check-list">
-            <li><Check size={17} aria-hidden="true" /> Remove duplicate rows</li>
-            <li><Check size={17} aria-hidden="true" /> Align dates and fill blank values</li>
-            <li><Check size={17} aria-hidden="true" /> Set column types, required fields and unique values</li>
+            <li>
+              <Check aria-hidden="true" /> Remove duplicate rows
+            </li>
+            <li>
+              <Check aria-hidden="true" /> Align dates and fill blank values
+            </li>
+            <li>
+              <Check aria-hidden="true" /> Set column types, required fields and unique values
+            </li>
           </ul>
         </div>
         <div className="lc-copy-visual" aria-label="Original file and working copy illustration">
-          <div className="lc-file-original"><LockKeyhole size={20} aria-hidden="true" /><div><strong>Original CSV</strong><p>Your uploaded bytes, unchanged</p></div><span>Preserved</span></div>
-          <div className="lc-copy-connector" aria-hidden="true">Working copy</div>
-          <div className="lc-file-working"><FileCheck2 size={22} aria-hidden="true" /><h3>Review. Preview. Apply.</h3><p>Your chosen fixes update the copy used for cleaned downloads and Google Sheets.</p><div className="lc-preview-line"><span>Duplicate rows</span><span>Remove later copies</span></div><div className="lc-preview-line"><span>Original row order</span><span>Kept</span></div></div>
+          <div className="lc-file-original">
+            <LockKeyhole aria-hidden="true" />
+            <div>
+              <strong>Original CSV</strong>
+              <p>As uploaded</p>
+            </div>
+            <span>Preserved</span>
+          </div>
+          <div className="lc-copy-connector" aria-hidden="true">
+            Working copy
+          </div>
+          <div className="lc-file-working">
+            <FileCheck2 aria-hidden="true" />
+            <h3>Preview your changes</h3>
+            <p>Your chosen fixes update the copy used for cleaned downloads and Google Sheets.</p>
+            <div className="lc-preview-line">
+              <span>Duplicate rows</span>
+              <span>Remove later copies</span>
+            </div>
+            <div className="lc-preview-line">
+              <span>Original row order</span>
+              <span>Kept</span>
+            </div>
+          </div>
         </div>
       </section>
 
       <section id="missing-details" className="lc-contact" aria-labelledby="contact-title">
-        <Mail size={28} strokeWidth={1.4} aria-hidden="true" />
-        <div><h2 id="contact-title">Get the missing detail from the right person.</h2><p>Use contact details found in a row to prepare a message. Review the recipient and text, then open Gmail compose or connect Gmail to send after confirmation.</p></div>
-        <p className="lc-small">Google features require server configuration and your permission. Sending from Gmail also requires a verified account.</p>
+        <Mail aria-hidden="true" />
+        <div>
+          <h2 id="contact-title">Ask a contact for a missing value</h2>
+          <p>
+            Use contact details found in a row to prepare a message. Review the recipient and text, then
+            open Gmail compose or connect Gmail to send after confirmation.
+          </p>
+        </div>
+        <p className="lc-small">
+          Google features require server configuration and your permission. Sending from Gmail also
+          requires a verified account.
+        </p>
       </section>
 
       <section id="export-options" className="lc-section lc-split" aria-labelledby="export-title">
-        <div className="lc-heading"><h2 id="export-title">Your next tool.<br />A better starting file.</h2><p>Download the passing rows as a CSV, or create a Google Sheet from your selected copy. Use the destination guides to take the next step with confidence.</p><p className="lc-small">Passing the selected checks is a starting point. Your destination may apply additional rules.</p></div>
+        <div className="lc-heading">
+          <h2 id="export-title">Export to CSV or Google Sheets</h2>
+          <p>Download the passing rows as a CSV or create a Google Sheet from your selected copy.</p>
+          <p className="lc-small">Your destination may have additional import rules.</p>
+        </div>
         <div className="lc-destinations">
-          <div><ArrowDownToLine size={22} aria-hidden="true" /><h3>CSV download</h3><p>Choose the cleaned copy or your unchanged original.</p></div>
-          <div><FileCheck2 size={22} aria-hidden="true" /><h3>Google Sheets</h3><p>Connect Google to create a sheet from the selected data.</p></div>
-          <div className="lc-guides"><h3>A little guidance for the last step</h3><p>Import guides for Excel, Airtable and Notion live alongside the export controls.</p><span>Excel</span><span>Airtable</span><span>Notion</span></div>
+          <div>
+            <ArrowDownToLine aria-hidden="true" />
+            <h3>CSV download</h3>
+            <p>Choose the cleaned copy or your unchanged original.</p>
+          </div>
+          <div>
+            <FileCheck2 aria-hidden="true" />
+            <h3>Google Sheets</h3>
+            <p>Connect Google to create a sheet from the selected data.</p>
+          </div>
+          <div className="lc-guides">
+            <h3>Import guides</h3>
+            <p>Find instructions for these tools beside the export controls.</p>
+            <span>Excel</span>
+            <span>Airtable</span>
+            <span>Notion</span>
+          </div>
         </div>
       </section>
 
       <section id="data-handling" className="lc-section" aria-labelledby="privacy-title">
-        <div className="lc-heading"><h2 id="privacy-title">Know what happens to your data.</h2><p>Your CSV is sent to the server for processing. Here is what stays in your tab, what is saved, and when temporary copies are used.</p></div>
+        <div className="lc-heading">
+          <h2 id="privacy-title">What happens to your data</h2>
+          <p>
+            Your CSV is sent to the server for processing. Here is what stays in your tab, what is saved,
+            and when temporary copies are used.
+          </p>
+        </div>
         <dl className="lc-data-list">
-          <div><dt>In your browser</dt><dd>The current file and working copy stay available in your tab. Keep a download before leaving or reloading.</dd></div>
-          <div><dt>In your account history</dt><dd>Check summaries contain counts and check metadata. They do not contain your filename, uploaded cells, row emails or per-row errors.</dd></div>
-          <div><dt>During background work</dt><dd>Google Sheets imports and model comparisons use encrypted temporary job files. Stored Google permissions are encrypted separately.</dd></div>
+          <div>
+            <dt>In your browser</dt>
+            <dd>
+              The current file and working copy stay available in your tab. Keep a download before
+              leaving or reloading.
+            </dd>
+          </div>
+          <div>
+            <dt>In your account history</dt>
+            <dd>
+              Check summaries contain counts and check metadata. They do not contain your filename,
+              uploaded cells, row emails or per-row errors.
+            </dd>
+          </div>
+          <div>
+            <dt>During background work</dt>
+            <dd>
+              Google Sheets imports and model comparisons use encrypted temporary job files. Stored
+              Google permissions are encrypted separately.
+            </dd>
+          </div>
         </dl>
         <dl className="lc-limits">
-          <div><dt>Maximum file size</dt><dd>{limits.maxFileBytes / 1_048_576} MiB</dd></div>
-          <div><dt>Data records</dt><dd>{number(limits.maxDataRecords)}</dd></div>
-          <div><dt>Characters per field</dt><dd>{number(limits.maxFieldCodePoints)}</dd></div>
-          <div><dt>Columns</dt><dd>{number(limits.maxColumns)}</dd></div>
+          <div>
+            <dt>Maximum file size</dt>
+            <dd>{limits.maxFileBytes / 1_048_576} MiB</dd>
+          </div>
+          <div>
+            <dt>Data records</dt>
+            <dd>{number(limits.maxDataRecords)}</dd>
+          </div>
+          <div>
+            <dt>Characters per field</dt>
+            <dd>{number(limits.maxFieldCodePoints)}</dd>
+          </div>
+          <div>
+            <dt>Columns</dt>
+            <dd>{number(limits.maxColumns)}</dd>
+          </div>
         </dl>
       </section>
 
       <section id="under-the-hood" className="lc-section" aria-labelledby="engineering-title">
-        <div className="lc-heading"><h2 id="engineering-title">Care in the details.<br />From upload to export.</h2><p>There is more to preparing a file than checking cells. A closer look at the boundaries, recovery paths and safeguards behind AnyCSV.</p></div>
-        <div className="lc-architecture" aria-label="System architecture"><span>React interface</span><span aria-hidden="true">→</span><span>Express API &amp; CSV rules</span><span aria-hidden="true">→</span><span>Account-scoped MongoDB<br /><small>Background jobs · Google when requested</small></span></div>
-        <div className="lc-engineering-list">{engineering.map(({ title, text, note }) => <details key={title}><summary>{title}</summary><div><p>{text}</p>{note && <p>{note}</p>}</div></details>)}</div>
+        <div className="lc-heading">
+          <h2 id="engineering-title">How AnyCSV works under the hood</h2>
+          <p>See how AnyCSV processes a file, manages permissions and recovers from interrupted jobs.</p>
+        </div>
+        <div className="lc-architecture" aria-label="System architecture">
+          <span>React interface</span>
+          <span aria-hidden="true">→</span>
+          <span>Express API &amp; CSV rules</span>
+          <span aria-hidden="true">→</span>
+          <span>
+            Account-scoped MongoDB
+            <br />
+            <small>Background jobs · Google when requested</small>
+          </span>
+        </div>
+        <div className="lc-engineering-list">
+          {engineering.map(({ title, text, note }) => (
+            <details key={title}>
+              <summary>{title}</summary>
+              <div>
+                <p>{text}</p>
+                {note && <p>{note}</p>}
+              </div>
+            </details>
+          ))}
+        </div>
       </section>
 
-      <section className="lc-closing" aria-labelledby="closing-title"><Logo size={38} /><h2 id="closing-title">Get your CSV ready to import.</h2><p>Start with a file. Find what needs attention. Take the passing rows forward.</p><a className="lc-primary-link" href="/check">Open checker <ArrowUpRight size={18} aria-hidden="true" /></a><p className="lc-small">Sign in to check a file and keep your check summaries.</p></section>
+      <section className="lc-closing" aria-labelledby="closing-title">
+        <Logo size={38} />
+        <h2 id="closing-title">Get your CSV ready to import</h2>
+        <p>Check a file, review rejected rows and export the rows that pass</p>
+        <a className="checker-link" href="/check">
+          Open checker <ArrowRight aria-hidden="true" />
+        </a>
+        <p className="lc-small">Sign in to check a file and save a summary</p>
+      </section>
     </div>
   );
 }
 
 export function LandingFooter() {
-  return <footer className="lc-footer page-container">
-    <div className="lc-footer-top"><div><a className="brand" href="/" aria-label="AnyCSV home"><Logo size={28} /><span>AnyCSV</span></a><p>Get your CSV ready to import.</p><p className="lc-small">A careful check before your next step.</p></div><nav aria-label="Product"><h2>Product</h2><a href="/check">Open checker</a><a href="/#how-it-works">How it works</a><a href="/#export-options">Export options</a></nav><nav aria-label="About AnyCSV"><h2>Behind the product</h2><a href="/#working-copy">Your working copy</a><a href="/#data-handling">Data handling</a><a href="/#under-the-hood">Under the hood</a></nav></div>
-    <div className="lc-footer-bottom"><span>AnyCSV</span><span>Check carefully. Import confidently.</span><a href="#landing-title">Back to top ↑</a></div>
-  </footer>;
+  return (
+    <footer className="lc-footer page-container">
+      <div className="lc-footer-top">
+        <div>
+          <a className="brand" href="/" aria-label="AnyCSV home">
+            <Logo size={28} />
+            <span>AnyCSV</span>
+          </a>
+          <p>Get your CSV ready to import</p>
+        </div>
+        <nav aria-label="Product">
+          <h2>Product</h2>
+          <a href="/check">Open checker</a>
+          <a href="/#how-it-works">How it works</a>
+          <a href="/#export-options">Export options</a>
+        </nav>
+        <nav aria-label="About AnyCSV">
+          <h2>Behind the product</h2>
+          <a href="/#working-copy">Your working copy</a>
+          <a href="/#data-handling">Data handling</a>
+          <a href="/#under-the-hood">Under the hood</a>
+        </nav>
+      </div>
+      <div className="lc-footer-bottom">
+        <span>AnyCSV</span>
+        <a href="#landing-title">Back to top ↑</a>
+      </div>
+    </footer>
+  );
 }

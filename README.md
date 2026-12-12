@@ -1,6 +1,6 @@
 # AnyCSV
 
-AnyCSV has two independent applications. Each folder owns its package.json, lockfile, dependencies, environment, TypeScript configuration, build output and development command. There is no root npm workspace or combined server.
+AnyCSV has two independent applications. Run npm commands from `backend/` or `frontend/`; there is no root npm workspace.
 
 ## Start the backend
 
@@ -10,7 +10,7 @@ npm ci
 npm run dev
 ```
 
-The API listens on http://127.0.0.1:3000. Its Atlas credentials and other secrets belong in backend/.env; use backend/.env.example when setting up a new checkout. The existing root .env was moved into backend/.env. See [backend/README.md](backend/README.md).
+Copy `backend/.env.example` to `backend/.env`, then set `MONGO_URI` for a MongoDB replica set. The backend dev and start scripts load `.env` relative to `backend/`. The API listens on http://127.0.0.1:3000 by default. A replica set is required for transactions and `/ready`. In development, without `SMTP_URL`, account verification mail is printed in the backend terminal; open its one-use link after signing up. See [backend/README.md](backend/README.md).
 
 ## Start the frontend in a second terminal
 
@@ -20,7 +20,7 @@ npm ci
 npm run dev
 ```
 
-Open http://127.0.0.1:5173. Vite proxies /api to port 3000. frontend/.env.example documents the optional proxy target; this folder contains no backend secrets. See [frontend/README.md](frontend/README.md).
+Open http://127.0.0.1:5173. Vite proxies `/api` to http://127.0.0.1:3000 by default; `frontend/.env.local` can set `VITE_API_PROXY_TARGET`. For this two-process setup, set `APP_ORIGIN=http://127.0.0.1:5173` and `FRONTEND_ORIGIN=http://127.0.0.1:5173` in `backend/.env`. See [frontend/README.md](frontend/README.md) and [local troubleshooting](docs/troubleshooting.md).
 
 Use Node 22.20.0 or later in the Node 22 series and npm 10+. On PowerShell, npm.cmd can be used in place of npm.
 
@@ -83,7 +83,7 @@ The comparison runs as a background job; the page polls it until it finishes.
 
 Open **Contact** on a rejected record to call or copy a valid number, or review an email draft. Add a default dial code to use local numbers in phone, mobile, or tel columns. **Send via Gmail** opens a draft for you to review and send. Drafts stay in the active tab.
 
-Direct Gmail sending is optional; see **Google setup** above for the client, scopes and redirect URI. It needs a verified account. The grant is encrypted and stored with your account. **Disconnect Gmail** removes it and attempts revocation at Google; if revocation is unconfirmed, the UI directs you to Google account settings. Direct sending requires you to confirm both addresses. Each draft carries an `Idempotency-Key`, so a retry after a lost response cannot send twice. If delivery is unknown, check Gmail Sent before trying again.
+Direct Gmail sending is optional; see the [Google settings in backend/.env.example](backend/.env.example) for separate clients, scopes and callback paths. It needs a verified account. The grant is encrypted and stored with your account. **Disconnect Gmail** removes it and attempts revocation at Google; if revocation is unconfirmed, the UI directs you to Google account settings. Direct sending requires you to confirm both addresses. Each draft carries an `Idempotency-Key`, so a retry after a lost response cannot send twice. If delivery is unknown, check Gmail Sent before trying again.
 
 ## Rules and limits
 

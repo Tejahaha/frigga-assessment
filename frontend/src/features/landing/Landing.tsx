@@ -1,18 +1,12 @@
-/// <reference types="vite/client" />
 import { useRef, useState } from "react";
-import {
-  ArrowUpRight,
-  ArrowDownToLine,
-} from "lucide-react";
-import { Button } from "../../shared/ui/arc/button/button.js";
+import { ArrowDownToLine, ArrowRight } from "lucide-react";
 import BrandFibers from "../../shared/branding/BrandFibers.js";
-import StrokeText from "./components/StrokeText.js";
+import { Button } from "../../shared/ui/arc/button/button.js";
 import LaunchVideoCover from "./components/LaunchVideoCover.js";
 import LandingContinuation from "./components/LandingContinuation.js";
 import { downloadDemo } from "../../shared/downloads/download.js";
 import { stories } from "../stories/stories.js";
-
-const title = "Check your CSV\nbefore import";
+import "./styles/landing.css";
 
 export default function Landing() {
   const [error, setError] = useState("");
@@ -36,51 +30,50 @@ export default function Landing() {
     }
   }
   return (
-    <main id="main-content">
-      <section className="hero-viewport relative isolate" aria-labelledby="landing-title">
+    <main id="main-content" className="landing">
+      <section className="hero-viewport" aria-labelledby="landing-title">
         <div className="hero-fibers" aria-hidden="true">
           <BrandFibers intro />
         </div>
         <div className="hero page-container">
           <div className="hero-copy">
             <h1 id="landing-title" tabIndex={-1}>
-              <StrokeText className="hero-title-line" text={title} hoverRedraw />
+              Check your CSV <span>before import</span>
             </h1>
-            <p>
-              Catch broken rows, invalid values and duplicates before import.
-            </p>
+            <p>Find broken rows, invalid values and duplicates</p>
             <div className="hero-actions">
-              <a className="action-link" href="/check">
-                Open checker{" "}
-                <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden="true" />
+              <a className="checker-link" href="/check">
+                Open checker <ArrowRight aria-hidden="true" />
               </a>
-              <div className="demo-action flex flex-col items-start gap-1 max-[520px]:w-full max-[520px]:items-stretch">
-                <Button size="lg" className="max-[520px]:w-full" variant="secondary" aria-busy={demoPending} aria-disabled={demoPending} onClick={() => void demo()}>
-                  Download 100-row demo CSV{" "}
-                  <ArrowDownToLine
-                    size={16}
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                </Button>
-              </div>
+              <Button
+                size="lg"
+                variant="secondary"
+                aria-busy={demoPending}
+                aria-disabled={demoPending}
+                onClick={() => void demo()}
+              >
+                Download 100-row demo CSV <ArrowDownToLine aria-hidden="true" />
+              </Button>
             </div>
-            {demoStatus && <p className="demo-label" role="status">{demoStatus}</p>}
+            {demoStatus && (
+              <p className="demo-label" role="status">
+                {demoStatus}
+              </p>
+            )}
             {error && (
               <p role="alert" className="error">
                 {error}
               </p>
             )}
-            <p className="hero-footnote">
-              Works with any headered, comma-separated CSV
-            </p>
           </div>
           <LaunchVideoCover />
         </div>
       </section>
       <section className="stories page-container" aria-labelledby="stories-title">
         <h2 id="stories-title">Try it with a sample</h2>
-        <p>Pick a problem. The file loads by itself and we walk you through it. You need a free account.</p>
+        <p>
+          Sign in with a free account. Each sample opens in the checker with step-by-step instructions.
+        </p>
         <ul>
           {stories.map((story) => (
             <li key={story.id}>
