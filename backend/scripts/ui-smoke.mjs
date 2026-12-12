@@ -6,7 +6,6 @@ process.env.TEMP = path.resolve(".runtime");
 process.env.TMP = process.env.TEMP;
 const { chromium, expect } = await import("@playwright/test");
 const { isolatedReplSet, signInBrowser } = await import("../../.runtime/compiled/backend/scripts/mongo.js");
-const { inspect } = await import("../../.runtime/compiled/backend/core/src/index.js");
 const round = process.argv[2] ?? "02";
 const out = `evidence/ui/${round}-pass`;
 mkdirSync(out, { recursive: true });
@@ -44,51 +43,18 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const url = "http://127.0.0.1:3193";
-  // The landing sample shows what a check of the demo file returns; the core rules are that check.
-  const expected = inspect(readFileSync("backend/fixtures/demo.csv"));
   await signInBrowser(page, url, mongo.getUri(), dbName);
   for (const width of [1440, 1024, 768, 390, 320]) {
     await page.setViewportSize({ width, height: width <= 390 ? 844 : 1000 });
     await page.goto(url);
-    await page.locator(".record-sheet").waitFor();
+    await page.locator(".launch-video-cover").waitFor();
     await page.evaluate(() => document.fonts.ready);
-    for (const [name, code, record] of [
-      ["Passing", "pass", 2],
-      ["Invalid email", "invalid", 100],
-      ["Duplicate", "duplicate", 101],
-    ]) {
-      await page.getByRole("button", { name, exact: true }).click();
-      await page.waitForTimeout(550);
-      await expect(page.locator(".record-heading")).toContainText(
-        "Record " + record,
-      );
-      if (record !== 2) {
-        const issue = expected.rejected.find((r) => r.record === record)
-          .issues[0].message;
-        await expect(page.locator(".decision-title")).toHaveText(issue);
-      }
-      const sourceRow =
-        record === 2
-          ? expected.passing.find((r) => r.record === record)
-          : expected.rejected.find((r) => r.record === record);
-      const fieldValues = await page
-        .locator(".record-field dd")
-        .allTextContents();
-      expect(fieldValues).toEqual(
-        sourceRow.cells.slice(0, 3).map((value) =>
-          value.trim() ? value : "Missing value",
-        ),
-      );
-      expect(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-      ).toBe(true);
-      await page.screenshot({
-        path: `${out}/landing-${width}-${code}.png`,
-        fullPage: true,
-      });
-    }
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({ path: `${out}/landing-${width}.png`, fullPage: true });
     await page.goto(url + "/check");
     await page.locator("#file").waitFor();
     await page.screenshot({
@@ -171,14 +137,8 @@ try {
     fullPage: true,
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.getByRole("button", { name: "Invalid email", exact: true }).click();
-  await expect(page.locator(".decision-title")).toHaveText("\"missing-at\" is not a valid email: it needs a name, @ and a dotted domain.");
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-  const reducedState = await page.locator(".record-fields").evaluate((el) => ({
-    opacity: Number(getComputedStyle(el).opacity),
-    y: new DOMMatrixReadOnly(getComputedStyle(el).transform).m42,
-  }));
-  expect(reducedState).toEqual({ opacity: 1, y: 0 });
+  const reducedState = await page.locator(".launch-video-play span").evaluate((el) => getComputedStyle(el).animationName);
+  expect(reducedState).toBe("none");
   await page.screenshot({
     path: `${out}/landing-390-reduced.png`,
     fullPage: true,
@@ -215,6 +175,100 @@ try {
   await page.locator("#filter").selectOption("TYPE_CONFLICT");
   await expect(page.locator(".pagination>span")).toContainText("page 1 of 1");
   await expect(page.locator(".mobile-issues")).toContainText("Record 46");
+  // Story mode: play all five the way a visitor would, doing what each step says.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const guide = page.locator(".story-guide");
+  const next = () => guide.getByRole("button", { name: /^(Next|Finish)$/ }).click();
+  const shot = (name) => page.waitForTimeout(700).then(() => page.screenshot({ path: `${out}/story-${name}.png` }));
+  const play = async (id, counts) => {
+    await page.goto(`${url}/check?story=${id}`);
+    await expect(page.locator(".counts")).toHaveText(counts);
+    await expect(guide).toContainText("Step 1 of");
+  };
+  const counted = (total, passed, rejected) => new RegExp(`${total}\\s*Total\\s*${passed}\\s*Passed\\s*${rejected}\\s*Rejected`);
+
+  await page.goto(url);
+  await page.locator(".stories").scrollIntoViewIfNeeded();
+  await shot("landing");
+  await page.locator(".stories a").first().click();
+  await expect(page.locator(".counts")).toHaveText(counted(12, 9, 3));
+  await shot("find-1");
+  await next();
+  await next();
+  const rejectedEvent = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download rejected rows" }).click();
+  await (await rejectedEvent).saveAs(out + "/rejected.csv");
+  expect(readFileSync(out + "/rejected.csv", "utf8").trim().split("\r\n")).toHaveLength(4);
+  await shot("find-3");
+  await next();
+  await next();
+  await shot("find-done");
+  await guide.getByRole("button", { name: "Next story: Set your own rules" }).click();
+
+  await expect(page.locator(".counts")).toHaveText(counted(10, 10, 0));
+  await next();
+  await page.getByLabel("Applied On required").click();
+  await expect(page.locator(".counts")).toHaveText(counted(10, 9, 1));
+  await page.getByLabel("Email Address unique").click();
+  await expect(page.locator(".counts")).toHaveText(counted(10, 8, 2));
+  await next();
+  await next();
+  await page.getByLabel("Template name").fill("Hiring import");
+  await page.getByRole("button", { name: "Save template" }).click();
+  await shot("rules-template");
+  page.once("dialog", (dialog) => void dialog.accept()); // the edited working copy is about to be replaced
+  await guide.getByRole("button", { name: "Reload sample" }).click();
+  await expect(page.locator(".counts")).toHaveText(counted(10, 10, 0));
+  await page.getByRole("button", { name: "Apply template" }).click();
+  await expect(page.locator(".counts")).toHaveText(counted(10, 8, 2));
+
+  page.once("dialog", (dialog) => void dialog.accept());
+  await play("fix", counted(10, 9, 1));
+  await expect(page.locator(".results")).toContainText("Choose a date order before exporting");
+  await next();
+  await page.getByLabel("Date order for Interview Date").selectOption("DMY");
+  await expect(page.locator(".results")).not.toContainText("Choose a date order before exporting");
+  await next();
+  for (const [kind, column, value] of [["align_dates"], ["remove_duplicates"], ["fill_blanks", "4", "Unassigned"]]) {
+    const fixes = page.locator('section[aria-labelledby="step-3-title"]');
+    await fixes.locator("select").first().selectOption(kind);
+    if (column) await fixes.locator("select").nth(1).selectOption(column);
+    if (value) await fixes.getByLabel("Replacement value").fill(value);
+    await fixes.getByRole("button", { name: "Preview fix" }).click();
+    await fixes.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(fixes.getByRole("button", { name: "Undo last" })).toBeVisible();
+  }
+  await expect(page.locator(".counts")).toHaveText(counted(9, 9, 0));
+  await shot("fix-done");
+
+  page.once("dialog", (dialog) => void dialog.accept());
+  await play("ask", counted(10, 9, 1));
+  await next();
+  await page.locator(".contact-button").filter({ visible: true }).click();
+  await page.evaluate(() => {
+    window.open = () => ({ opener: null, location: { replace: (href) => { window.storyDraft = href; } } });
+  });
+  await shot("ask-email");
+  await page.getByRole("button", { name: "Open draft in Gmail" }).click();
+  await expect(page.locator(".contact-feedback")).toContainText("Draft opened in Gmail");
+  const draft = new URL(await page.evaluate(() => window.storyDraft)).searchParams;
+  const visitor = await page.locator(".contact-dialog select").inputValue();
+  expect(draft.get("to")).toBe(visitor);
+  expect(visitor).not.toContain("northwind");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await play("send", counted(10, 9, 1));
+  await next();
+  await next();
+  await next();
+  await expect(page.locator(".history tbody tr").first()).toContainText("10");
+  await shot("send-390");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await next();
+  await guide.getByRole("button", { name: "Use my own CSV" }).click();
+  await expect(page).toHaveURL(url + "/check");
+  await expect(guide).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   // Landing links and demo are real, not inert preview controls.
   await page.goto(url);
   const demoEvent = page.waitForEvent("download");
@@ -228,36 +282,9 @@ try {
   await page.locator(".hero .action-link").click();
   await expect(page).toHaveURL(url + "/check");
   await page.goto(url);
-  await page.getByRole("button", { name: "Passing", exact: true }).focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(
-    page.getByRole("button", { name: "Invalid email", exact: true }),
-  ).toBeFocused();
-  await expect(page.locator(".case-note")).toHaveText("Record 100: \"missing-at\" is not a valid email: it needs a name, @ and a dotted domain.");
-  await page.evaluate(() => {
-    window.uiAnnouncements = [];
-    new MutationObserver(() =>
-      window.uiAnnouncements.push(
-        document.querySelector(".case-note").textContent,
-      ),
-    ).observe(document.querySelector(".case-note"), {
-      childList: true,
-      characterData: true,
-      subtree: true,
-    });
-  });
-  const beforeBox = await page.locator(".record-sheet").boundingBox();
-  await page.keyboard.press("ArrowRight");
-  await page.waitForTimeout(550);
-  const afterBox = await page.locator(".record-sheet").boundingBox();
-  expect(Math.abs(beforeBox.height - afterBox.height)).toBeLessThan(1);
-  expect(await page.evaluate(() => window.uiAnnouncements)).toEqual([
-    "Record 101: Same as record 2 in every cell.",
-  ]);
-  expect(await page.locator('[role="status"]').count()).toBe(1);
   writeFileSync(
     out + "/accessibility.txt",
-    await page.locator(".record-scene").ariaSnapshot(),
+    await page.locator("main").ariaSnapshot(),
   );
   const contrast = [];
   for (const theme of ["dark"])
@@ -282,22 +309,15 @@ try {
             )
             .reduce((v, c, i) => v + c * [0.2126, 0.7152, 0.0722][i], 0);
         }
-        const surface = getComputedStyle(
-          document.querySelector(".record-sheet"),
-        ).backgroundColor;
+        const surface = getComputedStyle(document.documentElement).backgroundColor;
         return [
           ...document.querySelectorAll(
-            ".record-field dt,.record-field dd,.status-tag,.case-note,.hero-actions .action-link",
+            ".hero-copy > p,.limit-list dt,.limit-list dd,.hero-actions .action-link",
           ),
         ].map((el) => {
           const style = getComputedStyle(el);
           ctx.fillStyle = el.matches(".action-link") ? style.backgroundColor : surface;
           ctx.fillRect(0, 0, 1, 1);
-          const field = el.closest(".record-field");
-          if (field) {
-            ctx.fillStyle = getComputedStyle(field).backgroundColor;
-            ctx.fillRect(0, 0, 1, 1);
-          }
           const bg = luminance([...ctx.getImageData(0, 0, 1, 1).data]);
           ctx.fillStyle = style.color;
           ctx.fillRect(0, 0, 1, 1);
@@ -321,11 +341,7 @@ try {
       {
         desktopOrder,
         mobileOrder,
-        recordHeightBefore: beforeBox.height,
-        recordHeightAfter: afterBox.height,
         contrast,
-        oneLiveRegion: true,
-        oneMutationBatch: true,
         paginationReset: true,
         servedDemoByteIdentical: true,
         reducedState,
@@ -338,7 +354,10 @@ try {
   );
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url + "/check");
+  // Let the authenticated checker mount before taking its database offline.
+  await expect(page.locator("#file")).toBeAttached();
   await mongo.stop({ doCleanup: false });
+  await expect.poll(async () => (await fetch(url + "/ready")).status).toBe(503);
   await page.locator("#file").setInputFiles("backend/fixtures/demo.csv");
   await page.getByRole("button", { name: "Run check", exact: true }).click();
   await expect(
@@ -365,20 +384,15 @@ try {
     page.getByRole("button", { name: "Download CSV", exact: true }),
   ).toBeEnabled();
   await page.goto(url);
-  const footer = page.locator(".site-footer");
-  const coveredBeforeScroll = await footer.evaluate((element) => {
-    const rect = element.getBoundingClientRect();
-    const hit = document.elementFromPoint(innerWidth / 2, rect.top + rect.height / 2);
-    return !hit?.closest(".site-footer");
-  });
-  expect(coveredBeforeScroll).toBe(true);
+  // The landing footer flows with the page: nothing may cover it once it is scrolled to.
+  const footer = page.locator(".lc-footer");
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await expect.poll(() => footer.evaluate((element) => {
     const rect = element.getBoundingClientRect();
     const hit = document.elementFromPoint(innerWidth / 2, rect.top + rect.height / 2);
-    return hit?.closest(".site-footer") === element;
+    return hit?.closest(".lc-footer") === element;
   })).toBe(true);
-  expect(await footer.getByText("CSV Preflight").isVisible()).toBe(true);
+  await expect(footer.getByRole("link", { name: "AnyCSV home" })).toBeVisible();
   expect(errors).toEqual([]);
   writeFileSync(
     `${out}/browser-observations.json`,
@@ -386,10 +400,9 @@ try {
       {
         assertions: evidence,
         pageErrors: errors,
-        exactFixtureIssueCopy: true,
         reducedMotion: true,
         isolatedDBOutageAndRecovery: true,
-        footerDrawerRevealed: true,
+        footerReachable: true,
       },
       null,
       2,
