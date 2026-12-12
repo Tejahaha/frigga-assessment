@@ -17,6 +17,8 @@ npm run build checks TypeScript and writes dist/. npm run preview serves that bu
 
 The browser requests relative /api paths. Vite forwards those requests to the API and keeps the original browser origin. The backend should use APP_ORIGIN and FRONTEND_ORIGIN http://127.0.0.1:5173 in development. Register Google callbacks under that public origin with their /api/v1/... paths; they pass through Vite too. This keeps HttpOnly cookies and OAuth BroadcastChannel messages on the same origin.
 
+Local HTML navigation through `localhost` redirects to `127.0.0.1` in both development and preview, preserving the port, path and query. This prevents login submissions from using the wrong browser origin. See [local troubleshooting](../docs/troubleshooting.md).
+
 For production, use a static host with an index.html fallback and a reverse proxy for /api. The build has no dependency on a running API, but signed-in features need that API at runtime. Vite's proxy is development/preview configuration, not a setting embedded in the production bundle.
 
 ## Source folders

@@ -8,6 +8,8 @@
 }
 
 .landing {
+  /* How far the video rises into the first screen. */
+  --video-peek: clamp(72px, 14svh, 140px);
   --icon-stroke: 1.5;
   font-variant-numeric: tabular-nums;
 }
@@ -19,9 +21,14 @@
   stroke-width: 1.5;
 }
 
+/* The header and hero together fill the first screen. */
 .hero-viewport {
   position: relative;
   isolation: isolate;
+  display: grid;
+  align-items: center;
+  min-height: calc(100svh - 64px);
+  padding-bottom: var(--video-peek);
 }
 
 .hero-fibers {
@@ -33,11 +40,19 @@
   opacity: 0.6;
 }
 
+/* Dim the fibers behind the text and fade them out before the plain page begins. */
+.hero-viewport .hero-fibers {
+  mask-image:
+    linear-gradient(#000 70%, transparent),
+    radial-gradient(ellipse 60% 34% at 50% 43%, rgb(0 0 0 / .25) 40%, #000 100%);
+  mask-composite: intersect;
+}
+
+/* Spans the full window, unlike the page container, so the headline can too. */
 .hero {
-  display: grid;
-  justify-items: center;
-  gap: 56px;
-  padding-block: 96px;
+  width: 100%;
+  padding: 48px clamp(20px, 2.5vw, 48px);
+  container-type: inline-size;
 }
 
 .hero-copy {
@@ -45,15 +60,19 @@
 }
 
 .hero h1 {
-  font-size: var(--display-hero);
-  line-height: 1.08;
-  letter-spacing: -0.04em;
-  text-wrap: balance;
+  /* Sized from the container so "Check your CSV" fills one line at any width. */
+  font-size: 13.6cqi;
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: -0.035em;
+  /* 700 is the heaviest Instrument Sans weight; the stroke thickens it further. */
+  -webkit-text-stroke: 0.014em currentColor;
+  white-space: nowrap;
 }
 
 .hero-copy > p:first-of-type {
-  margin-top: 20px;
-  font-size: var(--text-xl);
+  margin-top: clamp(20px, 2.5cqi, 48px);
+  font-size: clamp(var(--text-xl), 1.7cqi, 32px);
   line-height: 1.5;
   text-wrap: balance;
 }
@@ -89,15 +108,16 @@
   background: var(--accent-strong);
 }
 
-.hero-copy :is(.demo-label, .error) {
+.landing :is(.demo-label, .error) {
   margin-top: 12px;
   font-size: var(--text-sm);
 }
 
 .launch-video-cover {
-  width: 100%;
+  position: relative;
+  width: min(100%, 880px, 112svh);
   min-width: 0;
-  margin: 0;
+  margin: calc(-1 * var(--video-peek)) auto 96px;
 }
 
 .launch-video-error {
@@ -149,21 +169,15 @@
   line-height: 1.5;
 }
 
-@media (max-height: 800px) {
-  .hero {
-    padding-top: 56px;
-    gap: 40px;
-  }
-
-}
-
 @media (max-width: 800px) {
   .hero {
-    padding-block: 56px 64px;
-    gap: 40px;
+    padding-block: 40px;
+  }
+  .launch-video-cover {
+    margin-bottom: 64px;
   }
   .hero h1 {
-    font-size: clamp(36px, 11vw, 56px);
+    font-size: 19.2cqi;
   }
   .hero h1 span {
     display: block;

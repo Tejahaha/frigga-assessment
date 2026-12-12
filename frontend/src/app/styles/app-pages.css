@@ -236,7 +236,7 @@
   .app-page .auth-pitch { display: none; }
 }
 @media (max-width: 520px) { .app-page .auth-card { padding: 22px; } }
-/* Fibers behind sign-in and signup: the hero layer's exact treatment, full width under the header. */
+/* Animated fibers fill the space below the header on sign-in and signup. */
 .auth-stage { position: relative; isolation: isolate; }
 .auth-fibers { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; opacity: .6; }
 

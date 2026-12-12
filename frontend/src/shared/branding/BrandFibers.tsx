@@ -1,10 +1,9 @@
-// The landing hero's GhostFibers with its exact settings. Sign-in and signup use the same component,
-// so the background carries over from the landing page unchanged.
+// The home page plays the opening reveal. Sign-in and signup start with the fibers in motion.
 import { lazy, Suspense, useEffect, useState } from "react";
 
 const GhostFibers = lazy(() => import("./GhostFibers.js"));
 
-export default function BrandFibers({ intro = false }: { intro?: boolean }) {
+export default function BrandFibers({ intro = false, scale = 1 }: { intro?: boolean; scale?: number }) {
   const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 640px), (pointer: coarse)").matches);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 640px), (pointer: coarse)");
@@ -40,6 +39,7 @@ export default function BrandFibers({ intro = false }: { intro?: boolean }) {
           speed={0.35}
           dpr={1}
           intro={intro}
+          scale={scale}
           mouseInteraction={!compact}
         />
       </Suspense>
