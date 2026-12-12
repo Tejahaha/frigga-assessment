@@ -1,5 +1,5 @@
 {
-  "name": "csv-preflight",
+  "name": "anycsv",
   "private": true,
   "type": "module",
   "workspaces": [

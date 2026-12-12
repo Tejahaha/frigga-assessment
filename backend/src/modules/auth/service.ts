@@ -43,8 +43,8 @@ export function authService(deps: {
     await repo.saveAccountToken(String(user._id), "verify", sha256(token), new Date(Date.now() + auth.verifyTokenMs));
     await deps.sendEmail({
       to: user.email,
-      subject: "Verify your CSV Preflight email",
-      text: `Confirm this address to import to Google Sheets and send email from CSV Preflight:\n\n${link("/verify-email", token)}\n\nThe link works once and expires in 24 hours. If you did not sign up, ignore this message.`,
+      subject: "Verify your AnyCSV email",
+      text: `Confirm this address to import to Google Sheets and send email from AnyCSV:\n\n${link("/verify-email", token)}\n\nThe link works once and expires in 24 hours. If you did not sign up, ignore this message.`,
     });
   }
 
@@ -155,7 +155,7 @@ export function authService(deps: {
       await repo.saveAccountToken(String(user._id), "reset", sha256(token), new Date(Date.now() + auth.resetTokenMs));
       await deps.sendEmail({
         to: user.email,
-        subject: "Reset your CSV Preflight password",
+        subject: "Reset your AnyCSV password",
         text: `Choose a new password:\n\n${link("/reset-password", token)}\n\nThe link works once and expires in 30 minutes. If you did not ask for this, ignore this message.`,
       });
     },

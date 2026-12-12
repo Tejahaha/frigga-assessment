@@ -1,10 +1,11 @@
 // Signup, login, verify-email, forgot-password and reset-password. Inline validation uses the same
 // Zod schemas the server enforces (shared/schemas.ts); the server's answer is still the final word.
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Check, Eye, EyeOff, FileCheck2, MailCheck, ShieldCheck } from "lucide-react";
+import { Check, Eye, EyeOff, MailCheck, ShieldCheck } from "lucide-react";
 import type { z } from "zod";
 import { Button } from "../components/arc/button/button.js";
 import BrandIcon from "../BrandIcon.js";
+import Logo from "../Logo.js";
 import BrandFibers from "../components/BrandFibers.js";
 import { ApiError, apiRequest } from "../api/client.js";
 import { useAuth } from "../auth/AuthContext.js";
@@ -27,9 +28,8 @@ const post = <T,>(path: string, body: object) =>
 /** What the product does, beside the sign-in and signup forms on wide screens. */
 function Pitch() {
   return (
-    <aside className="auth-pitch" aria-label="What CSV Preflight does">
+    <aside className="auth-pitch" aria-label="What AnyCSV does">
       <h2>Catch bad rows before they reach your spreadsheet.</h2>
-      <p>Review what needs attention and choose which version of the CSV to take with you.</p>
     </aside>
   );
 }
@@ -43,12 +43,12 @@ export function AuthCard({ title, intro, pitch = false, children }: {
     <main className={`app-page page-container auth-page${pitch ? " with-pitch" : ""}`} id="main-content">
       <section className="app-card auth-card" aria-labelledby="auth-title">
         <header className="auth-head">
-          <span className="auth-mark" aria-hidden="true"><FileCheck2 size={20} strokeWidth={1.75} /></span>
+          <span className="auth-mark" aria-hidden="true"><Logo size={22} /></span>
           <h1 id="auth-title" ref={heading} tabIndex={-1}>{title}</h1>
           {intro && <p className="muted">{intro}</p>}
         </header>
         {children}
-        {pitch && <p className="auth-privacy"><ShieldCheck size={15} aria-hidden="true" />History saves counts. Your working copy stays in this tab.</p>}
+        {pitch && <p className="auth-privacy"><ShieldCheck size={15} aria-hidden="true" />Your history saves row counts, never your file.</p>}
       </section>
       {pitch && <Pitch />}
     </main>
@@ -206,7 +206,7 @@ export function LoginPage() {
   }, [status, next]);
   const googleFailed = params.get("error") === "google" ? "Google sign-in did not complete. Try again or use your password." : "";
   return (
-    <AuthCard pitch title="Sign in" intro="Welcome back. Your checks and Google connections are waiting.">
+    <AuthCard pitch title="Sign in">
       <GoogleButton onError={form.setError} />
       <form className="grid gap-4" noValidate onSubmit={(e) => form.submit(e, () => signIn(form.values.email, form.values.password))}>
         <Field label="Email" type="email" autoComplete="email" {...form.field("email")} />
@@ -215,7 +215,7 @@ export function LoginPage() {
         <Status error={form.error || googleFailed} />
         <Button type="submit" size="lg" loading={form.busy}>Sign in</Button>
       </form>
-      <p className="auth-switch">New to CSV Preflight? <a href="/signup">Create an account</a></p>
+      <p className="auth-switch">New to AnyCSV? <a href="/signup">Create an account</a></p>
     </AuthCard>
   );
 }
@@ -239,7 +239,7 @@ export function SignupPage() {
     );
   }
   return (
-    <AuthCard pitch title="Create an account" intro="Free. Check a file in under a minute.">
+    <AuthCard pitch title="Create an account">
       <GoogleButton onError={form.setError} />
       <form className="grid gap-4" noValidate onSubmit={(e) => form.submit(e, async () => {
         await post(r.signup, form.values);
@@ -287,7 +287,7 @@ export function VerifyEmailPage() {
       {state === "working" && <p role="status">Checking your link…</p>}
       {state === "done" && (
         <>
-          <Done icon={<Check size={22} />}><p>You can now use the Google services configured for your account.</p></Done>
+          <Done icon={<Check size={22} />}><p>You can now import to Google Sheets and send email.</p></Done>
           <Button size="lg" onClick={() => navigate(status === "signedIn" ? "/check" : "/login")}>{status === "signedIn" ? "Continue to the checker" : "Continue to sign in"}</Button>
         </>
       )}

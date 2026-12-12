@@ -13,7 +13,7 @@ const COMMON_PASSWORDS = new Set([
   "letmein123", "welcome123", "welcome1234", "football123", "baseball123", "superman123", "starwars123", "sunshine123",
   "princess123", "dragon1234", "monkey12345", "trustno1234", "changeme123", "administrator", "admin12345",
   "computer123", "michael123", "jennifer123", "charlie123", "liverpool123", "chocolate1", "whatever123",
-  "csvpreflight", "csvpreflight1", "preflight123",
+  "csvpreflight", "csvpreflight1", "preflight123", "anycsv1234", "anycsv12345",
 ]);
 
 export const emailSchema = z.string().trim().toLowerCase().max(254).email("Enter a valid email address.");

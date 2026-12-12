@@ -74,7 +74,7 @@ export function buildOpenApi(components: Record<string, object>) {
   }
   return {
     openapi: "3.1.0",
-    info: { title: "CSV Preflight API", version: "1.0.0", description: "Every response is { success, data } or { success: false, error: { code, message, details?, requestId } }. State-changing requests need an Origin header matching the frontend." },
+    info: { title: "AnyCSV API", version: "1.0.0", description: "Every response is { success, data } or { success: false, error: { code, message, details?, requestId } }. State-changing requests need an Origin header matching the frontend." },
     paths,
     components: {
       securitySchemes: { bearer: { type: "http", scheme: "bearer", bearerFormat: "JWT" } },

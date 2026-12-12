@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "CSV Preflight API",
+    "title": "AnyCSV API",
     "version": "1.0.0",
     "description": "Every response is { success, data } or { success: false, error: { code, message, details?, requestId } }. State-changing requests need an Origin header matching the frontend."
   },

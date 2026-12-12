@@ -100,6 +100,6 @@ export function originCheck(settings: Settings, logger: Logger): express.Request
     }
     if (origin === settings.frontendOrigin) return next();
     logger.warn({ event: "origin_rejected", requestId: res.locals.requestId, path: req.path }, "origin rejected");
-    next(new ForbiddenError("This action must start in CSV Preflight.", "ORIGIN"));
+    next(new ForbiddenError("This action must start in AnyCSV.", "ORIGIN"));
   };
 }

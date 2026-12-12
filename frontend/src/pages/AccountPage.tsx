@@ -92,7 +92,6 @@ export default function AccountPage() {
     <main className="app-page page-container account-page" id="main-content">
       <header className="account-head">
         <h1 ref={heading} tabIndex={-1}>Account</h1>
-        <p className="muted">Sign-in, connections and your data.</p>
       </header>
 
         <aside className="app-card account-profile" aria-label="Profile">

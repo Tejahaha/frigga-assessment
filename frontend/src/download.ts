@@ -13,5 +13,5 @@ export function download(data: Blob | string, name: string) {
 export async function downloadDemo() {
   const response = await fetch("/demo.csv");
   if (!response.ok) throw new Error("Demo download unavailable.");
-  download(await response.blob(), "preflight-demo.csv");
+  download(await response.blob(), "anycsv-demo.csv");
 }

@@ -252,7 +252,7 @@ try {
         const guide = p.getByRole("region", { name: /Open it in Excel/ });
         await expect(guide).toContainText("step 1 of 5");
         for (let i = 0; i < 2; i++) await guide.getByRole("button", { name: "Next step" }).click();
-        await expect(guide).toContainText(source === "original" ? "demo.csv" : "preflight-passing.csv");
+        await expect(guide).toContainText(source === "original" ? "demo.csv" : "anycsv-passing.csv");
         await guide.getByRole("button", { name: "Next step" }).click();
         await expect(guide).toContainText("Do not detect data types");
         await p.screenshot({ path: `evidence/import/destinations-${p.viewportSize()!.width}.png`, fullPage: true });

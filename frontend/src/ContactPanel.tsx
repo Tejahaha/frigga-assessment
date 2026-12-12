@@ -13,7 +13,7 @@ export default function ContactPanel({ contact, emailVerified, onClose }: { cont
   const dialog = useRef<HTMLDialogElement>(null);
   const [recipient, setRecipient] = useState(contact.emails[0] ?? "");
   const [phone, setPhone] = useState(contact.phones[0] ?? "");
-  const [subject, setSubject] = useState(`CSV Preflight: Record ${contact.record}`);
+  const [subject, setSubject] = useState(`AnyCSV: Record ${contact.record}`);
   const [body, setBody] = useState(() => [
     "Hi,",
     "",

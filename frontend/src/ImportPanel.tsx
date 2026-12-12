@@ -154,7 +154,7 @@ export default function ImportPanel({ run, locked = false, emailVerified, onBusy
   }
 
   function saveCsv(target: DownloadTarget) {
-    const name = source === "cleaned" ? "preflight-passing.csv" : run.name;
+    const name = source === "cleaned" ? "anycsv-passing.csv" : run.name;
     if (source === "cleaned" && result.exportStatus.allowed) {
       download(exportCSV(result), name);
       onCleanedHandoff();
@@ -383,7 +383,7 @@ export default function ImportPanel({ run, locked = false, emailVerified, onBusy
         {lastDownload && <p key={lastDownload.count}>CSV downloaded{guide ? ` for ${guide.product}` : ""}</p>}
       </div>
       {guide?.product === "Excel" && <Suspense fallback={<p role="status">Loading Excel instructions…</p>}>
-        <ExcelGuide fileName={source === "original" ? run.name : "preflight-passing.csv"} onClose={closeGuide} />
+        <ExcelGuide fileName={source === "original" ? run.name : "anycsv-passing.csv"} onClose={closeGuide} />
       </Suspense>}
       {guide && guide.product !== "Excel" && (
         <section aria-labelledby="destination-help" className="mt-3 rounded-app-control border border-app-border bg-app-surface-raised p-4 text-sm">

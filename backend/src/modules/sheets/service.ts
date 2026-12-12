@@ -96,7 +96,7 @@ export function sheetsService(settings: Settings, grants: Connections, jobs: Job
             const columns = Math.max(1, ...values.map((row) => row.length));
             const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
             const body = await sheets(grant!.accessToken, "/v4/spreadsheets", "POST", {
-              properties: { title: `CSV Preflight ${source} import ${stamp}` },
+              properties: { title: `AnyCSV ${source} import ${stamp}` },
               // The grid must fit every row: values.update does not grow the sheet.
               sheets: [{ properties: { title: "Data", gridProperties: { rowCount: values.length, columnCount: columns } } }],
             });

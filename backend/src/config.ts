@@ -57,7 +57,7 @@ const schema = z.object({
   LOG_LEVEL: z.enum(["error", "warn", "info", "debug"]).default("info"),
   JWT_SECRET: z.string().min(32).max(512).optional(),
   TOKEN_ENCRYPTION_KEY: z.string().regex(/^[A-Za-z0-9+/_-]{43}=?$/).optional(),
-  EMAIL_FROM: z.string().max(320).default("CSV Preflight <no-reply@localhost>"),
+  EMAIL_FROM: z.string().max(320).default("AnyCSV <no-reply@localhost>"),
   SMTP_URL: z.union([z.literal(""), z.string().regex(/^smtps?:\/\//)]).optional().transform((value) => value || undefined),
   SENTRY_DSN: z.url().optional(),
   SENTRY_FRONTEND_DSN: z.url().optional(),
