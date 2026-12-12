@@ -43,14 +43,14 @@ I built AnyCSV with help from **Code0**, an extension that runs AI agents on my 
 
 | Agent | What I asked it to do | How it helped |
 | --- | --- | --- |
-| **Bug Hunter** | Look for things that don't work | Found two bugs that could lose a valid row or refuse a valid file. Both are now fixed. It also confirmed the sign-out bug below |
-| **Tester** | Find what wasn't being tested, and test it | Found that signing out can sometimes be undone. This is not fixed yet |
+| **Bug Hunter** | Look for things that don't work | Found two bugs that could lose a valid row or refuse a valid file. Both are now fixed. It also confirmed the sign-out bug, which is now fixed |
+| **Tester** | Find what wasn't being tested, and test it | Found that signing out could sometimes be undone. Now fixed |
 | **Security Reviewer** | Look for ways the app could be unsafe | Found two weaknesses. Neither is fixed yet |
 | **README Drift Reviewer** | Compare the documents with the real app before I push code | Noticed that the demo video was missing and the privacy section was incomplete. Both are corrected |
 | **Backend Summary** | Explain how the server side is organized | Gave me a map of the server code |
 | **Frontend Auditor** | Explain how the website side is organized | Gave me a map of every page and what each one does |
 | **Git Helper** | Help me publish the reorganized project safely | Checked for private files and wrote the steps to follow. It was blocked before it could publish anything |
-| **API Contract Auditor** | Compare the requests the website makes with what the server accepts | Listed 33 routes (all but the two development-only docs pages). Every website request it found has a matching server route. It also flagged the sign-out bug, and that the website and server keep separate lists of routes that could drift apart |
+| **API Contract Auditor** | Compare the requests the website makes with what the server accepts | Listed 33 routes (all but the two development-only docs pages). Every website request it found has a matching server route. It also flagged the sign-out bug, now fixed, and that the website and server keep separate lists of routes that could drift apart |
 
 ### What I was accountable for
 
@@ -387,7 +387,8 @@ Start with the first two. The rest go deeper into one area.
 | [API contract audit](docs/agents_op/api-contract-auditor.md) | The 33 API routes, what they accept and return, and where the website uses them |
 | [Backend summary](docs/agents_op/backend_summary.md) | How a request travels through the server, with links to the code |
 | [Frontend audit](docs/agents_op/frontend-auditor.md) | Every page, and what happens when you check, fix, export or contact |
-| [Bug investigation](docs/agents_op/bugs.md) | The two CSV bugs that were fixed, and the sign-out bug that is still open |
+| [Bug investigation](docs/agents_op/bugs.md) | The two CSV bugs and the sign-out bug, all now fixed |
+| [Sign-out fix](docs/sign-out-fix.md) | What caused the sign-out bug, how it was fixed, how it was checked, and what limits remain |
 | [Security review](docs/agents_op/security.md) | The protections found in the code, and two open weaknesses |
 | [Test investigation](docs/agents_op/tester.md) | What the removed tests covered, and how the sign-out bug was confirmed |
 | [README drift review](docs/agents_op/readme-drift-reviewer.md) | Where an earlier README disagreed with the code |
@@ -401,7 +402,7 @@ Start with the first two. The rest go deeper into one area.
 | --- | --- | --- |
 | Removing duplicates could delete the only valid copy of a row | Bug Hunter | Fixed |
 | A semicolon file with a comma inside a quoted header was refused | Bug Hunter | Fixed |
-| A late session refresh can undo sign-out | Tester, Bug Hunter, API Contract Auditor | **Open** |
+| A late session refresh could undo sign-out | Tester, Bug Hunter, API Contract Auditor | [Fixed](docs/sign-out-fix.md) |
 | Production accepts an `http://` address | Security Reviewer | **Open** |
 | Signing up again cancels the earlier verification link | Security Reviewer | **Open** |
 
@@ -424,15 +425,15 @@ Start with the first two. The rest go deeper into one area.
 | Home page at desktop and phone widths | No overlap or sideways scrolling. The demo CSV button downloaded the file |
 | [GitHub Actions](https://github.com/Tejahaha/frigga-assessment/actions) on Linux, commit `83295bf` | Both apps' checks and the dependency audit passed |
 | Demo CSV, the sample story above, and the two fixed CSV bugs, run through the built CSV rules | Gave the results described in this README |
+| Sign-out during a session refresh, nine scenarios run against the real client code with a fake server | Late refreshes undid a sign-out or replaced a newer sign-in before the fix. All nine passed after it |
 | Demo video link | Downloads without signing in |
 
-Before the test suites were removed, the last recorded full run stopped with **22 frontend tests passing and 1 failing** because of the sign-out bug. All 48 unit tests passed. [Full record](docs/agents_op/bugs.md).
+Before the test suites were removed, the last recorded full run stopped with **22 frontend tests passing and 1 failing** because of the sign-out bug, which was fixed afterwards. All 48 unit tests passed. [Full record](docs/agents_op/bugs.md).
 
 **Not checked for this README:** the whole setup with a new database, live Google sign-in, Sheets or Gmail, real email delivery, and a production deployment.
 
 ## Known issues
 
-- **Sign-out can be undone.** If a session refresh is in progress when you sign out, the old session can come back in that tab. The cause is in [`client.ts`](frontend/src/shared/api/client.ts).
 - **Production accepts `http://`.** The API should refuse an insecure address but doesn't. Always use HTTPS when you deploy.
 - **Signing up twice cancels the first verification link.** Use the newest link.
 - **`.env.example` doesn't work unchanged.** See [step 3](#3-start-the-api). It also gives an old upload limit; the real default is 10 at once, then one every 6 seconds.

@@ -27,6 +27,8 @@ The integration skip is the documented POSIX shutdown test on Windows. The repos
 
 ### Confirmed product bug: a delayed refresh can undo sign-out
 
+> Fixed on 13 December 2026 in `frontend/src/shared/api/client.ts`. A refresh result is dropped if the session changed while it was pending, and sign-out waits for a running refresh. The investigation below describes the code before the fix.
+
 **Priority and impact:** Medium. A user can sign out and then have the old account reappear when an earlier refresh finishes. In a controlled HTTP reproduction, the restored access token was accepted by a protected endpoint even though logout had returned success and the refresh-token records had been removed. This is a same-session race, not evidence that one account can read another account's data. The access-token lifetime is currently 15 minutes; I did not wait through expiry or demonstrate a browser exploit.
 
 **First repository stack frame:** frontend/src/api/races.test.tsx:35, where the test expects the last session update to be signed out but receives synthetic-user. Tracing the caller leads to frontend/src/api/client.ts:55, where refreshSession applies the response with setSession(session). The real sign-out path is frontend/src/auth/AuthContext.tsx:36-39: it posts logout and clears the local session.
