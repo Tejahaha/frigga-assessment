@@ -8,7 +8,7 @@
 
 | I want to… | Go to |
 | --- | --- |
-| See how I used AI, and what I was responsible for | [How I used AI agents](#how-i-used-ai-agents) |
+| See how I used AI, and what I was responsible for | [How I used AI agents](#how-i-used-ai-agents) · [Full Code0 walkthrough](docs/how-i-used-code0.md) |
 | Understand the product | [What it does](#what-it-does) · [Try it in two minutes](#try-it-in-two-minutes) |
 | Run it | [Run it locally](#run-it-locally) · [If something goes wrong](#if-something-goes-wrong) |
 | Know the exact rules | [How rows are judged](#how-rows-are-judged) · [Limits](#limits) |
@@ -51,6 +51,8 @@ I built AnyCSV with help from **Code0**, an extension that runs AI agents on my 
 | **Frontend Auditor** | Explain how the website side is organized | Gave me a map of every page and what each one does |
 | **Git Helper** | Help me publish the reorganized project safely | Checked for private files and wrote the steps to follow. It was blocked before it could publish anything |
 | **API Contract Auditor** | Compare the requests the website makes with what the server accepts | Listed 33 routes (all but the two development-only docs pages). Every website request it found has a matching server route. It also flagged the sign-out bug, now fixed, and that the website and server keep separate lists of routes that could drift apart |
+| **Frontend State Tracker** | Work out what the website sends when you upload a CSV, and what survives a reload | Traced the real request, and showed that only saved counts can come back after a reload |
+| **Backend Response Checker** | Compare that request with the server code | Found no mismatch in the reviewed source |
 
 **README Drift Reviewer at work.** Its recent runs, each started by a push to `master`:
 
@@ -64,6 +66,8 @@ I built AnyCSV with help from **Code0**, an extension that runs AI agents on my 
 - **The result:** what was published, including any mistakes. The problems I haven't fixed are listed under [Known issues](#known-issues).
 
 ### Code0: CSV upload and reload trace
+
+This is the short version. The [full walkthrough](docs/how-i-used-code0.md) covers the setup, each problem and what I learned.
 
 **Goal.** I wanted to know whether the website and the server agree on what a CSV upload looks like, and what is left after you reload the page.
 
@@ -407,6 +411,7 @@ Start with the first two. The rest go deeper into one area.
 
 | Document | What it tells you |
 | --- | --- |
+| [How I used Code0](docs/how-i-used-code0.md) | How two agents traced a CSV upload, what went wrong, and what the result does and doesn't prove |
 | [Design decisions](docs/DESIGN-DECISIONS.md) | Why the app is built this way: each choice, what was rejected, and when to change it |
 | [API contract audit](docs/agents_op/api-contract-auditor.md) | The 33 API routes, what they accept and return, and where the website uses them |
 | [Backend summary](docs/agents_op/backend_summary.md) | How a request travels through the server, with links to the code |
