@@ -15,6 +15,7 @@
 | See how it is built | [How it works inside](#how-it-works-inside) · [API](#api) · [Find your way around the code](#find-your-way-around-the-code) |
 | Check the data handling | [Where your data goes](#where-your-data-goes) |
 | Know what is and isn't proven | [What was checked](#what-was-checked) · [Known issues](#known-issues) |
+| Evaluate the project from its documents | [Project documents](#project-documents) |
 
 ## What it does
 
@@ -45,11 +46,11 @@ I built AnyCSV with help from **Code0**, an extension that runs AI agents on my 
 | **Bug Hunter** | Look for things that don't work | Found two bugs that could lose a valid row or refuse a valid file. Both are now fixed. It also confirmed the sign-out bug below |
 | **Tester** | Find what wasn't being tested, and test it | Found that signing out can sometimes be undone. This is not fixed yet |
 | **Security Reviewer** | Look for ways the app could be unsafe | Found two weaknesses. Neither is fixed yet |
-| **README Drift Reviewer** | Compare the documents with the real app each time I push code | Noticed that the demo video was missing and the privacy section was incomplete. Both are corrected |
+| **README Drift Reviewer** | Compare the documents with the real app before I push code | Noticed that the demo video was missing and the privacy section was incomplete. Both are corrected |
 | **Backend Summary** | Explain how the server side is organized | Gave me a map of the server code |
 | **Frontend Auditor** | Explain how the website side is organized | Gave me a map of every page and what each one does |
 | **Git Helper** | Help me publish the reorganized project safely | Checked for private files and wrote the steps to follow. It was blocked before it could publish anything |
-| **API Checker** | *To be added* | *To be added* |
+| **API Contract Auditor** | Compare the requests the website makes with what the server accepts | Listed 33 routes (all but the two development-only docs pages). Every website request it found has a matching server route. It also flagged the sign-out bug, and that the website and server keep separate lists of routes that could drift apart |
 
 ### What I was accountable for
 
@@ -78,6 +79,7 @@ These are technical records from the day each agent ran. Some mention files that
 | Git Helper | [git_helper.txt](docs/agents/git_helper.txt) | No separate report |
 | Frontend Auditor | [frontend-auditor.txt](docs/agents/frontend-auditor.txt) | [frontend-auditor.md](docs/agents_op/frontend-auditor.md) |
 | README Drift Reviewer | [readme-drift-reviewer.md](docs/agents/readme-drift-reviewer.md) | [readme-drift-reviewer.md](docs/agents_op/readme-drift-reviewer.md), an earlier manual run |
+| API Contract Auditor | [api-contract-auditor.txt](docs/agents/api-contract-auditor.txt) | [api-contract-auditor.md](docs/agents_op/api-contract-auditor.md) |
 
 </details>
 
@@ -178,7 +180,7 @@ The callback addresses to register with Google are in [`backend/.env.example`](b
 | --- | --- |
 | `Invalid environment: check …` | The named settings are missing, blank or malformed. Correct or delete those lines |
 | `/ready` fails, or "database unavailable" repeats | The API can't reach MongoDB, or it isn't a replica set. On Atlas, check the IP allow list and password |
-| "This action must start in AnyCSV." | The browser address doesn't match `FRONTEND_ORIGIN`. Use `127.0.0.1`, not `localhost`. [More detail](docs/troubleshooting.md) |
+| "This action must start in AnyCSV." | The browser address doesn't match `FRONTEND_ORIGIN`. Open `http://127.0.0.1:5173`. The website now redirects `localhost` there, so restart it if you still see this. [More detail](docs/troubleshooting.md) |
 | PowerShell refuses to run `npm` | Use `npm.cmd` instead |
 | No verification email | Look in the backend terminal |
 | Formatting check fails on many files | Git changed the line endings. Clone again with the command in step 1 |
@@ -375,6 +377,40 @@ The two apps never import each other's code, so a changed API or limit must be u
 
 **To deploy:** run the built API as one instance, and serve `frontend/dist` from a static host. That host must send `/api` to the API and all other unknown paths to `index.html`. Production also needs `NODE_ENV=production`, `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `APP_ORIGIN` (HTTPS) and `SMTP_URL`. [Hosting notes](docs/DESIGN-DECISIONS.md#delivery).
 
+## Project documents
+
+Start with the first two. The rest go deeper into one area.
+
+| Document | What it tells you |
+| --- | --- |
+| [Design decisions](docs/DESIGN-DECISIONS.md) | Why the app is built this way: each choice, what was rejected, and when to change it |
+| [API contract audit](docs/agents_op/api-contract-auditor.md) | The 33 API routes, what they accept and return, and where the website uses them |
+| [Backend summary](docs/agents_op/backend_summary.md) | How a request travels through the server, with links to the code |
+| [Frontend audit](docs/agents_op/frontend-auditor.md) | Every page, and what happens when you check, fix, export or contact |
+| [Bug investigation](docs/agents_op/bugs.md) | The two CSV bugs that were fixed, and the sign-out bug that is still open |
+| [Security review](docs/agents_op/security.md) | The protections found in the code, and two open weaknesses |
+| [Test investigation](docs/agents_op/tester.md) | What the removed tests covered, and how the sign-out bug was confirmed |
+| [README drift review](docs/agents_op/readme-drift-reviewer.md) | Where an earlier README disagreed with the code |
+| [Troubleshooting](docs/troubleshooting.md) | The local sign-in error caused by `localhost`, and its fix |
+| [Sample CSVs](testing/README.md) | 44 test files and the result to expect from each |
+| [Backend guide](backend/README.md) · [Frontend guide](frontend/README.md) | Setup and folder details for each app |
+
+**What the reports agree on**
+
+| Finding | Reported by | Status |
+| --- | --- | --- |
+| Removing duplicates could delete the only valid copy of a row | Bug Hunter | Fixed |
+| A semicolon file with a comma inside a quoted header was refused | Bug Hunter | Fixed |
+| A late session refresh can undo sign-out | Tester, Bug Hunter, API Contract Auditor | **Open** |
+| Production accepts an `http://` address | Security Reviewer | **Open** |
+| Signing up again cancels the earlier verification link | Security Reviewer | **Open** |
+
+**How to read them.** Each report describes the project on the day it was written.
+
+- Several reports say a build failed with `EPERM`. The agents weren't allowed to write files there. Both builds pass outside that restriction.
+- The bug, security and test reports mention tests that were later removed.
+- The [red-team brief](testing/REDTEAM.md) describes an older, single-user version of the app. Its setup commands and routes no longer apply.
+
 ## What was checked
 
 **This is not an "all tests passed" project.** The repo has no automated test suite. `npm run verify` checks code style, types and formatting, then builds. It does not prove that the features work.
@@ -383,8 +419,10 @@ The two apps never import each other's code, so a changed API or limit must be u
 | --- | --- |
 | Full backend check, fresh Windows clone with Git's line-ending conversion on | **Stopped at formatting.** Lint and types passed, then 61 files failed the formatting check, so the build never ran |
 | Full backend check, fresh clone with conversion off (the command in step 1) | Lint, types, formatting and build passed |
-| Frontend check, my working copy | Lint, types and build passed |
-| [GitHub Actions](https://github.com/Tejahaha/frigga-assessment/actions) on Linux, commit `132d4dc` | Both apps' checks and the dependency audit passed |
+| Both apps' full checks, my working copy, after the home page redesign | Passed, including both builds |
+| Home, sign-in, sign-up and password reset pages, opened in a browser while signed out | All loaded. The checker sent me to sign-in, as it should |
+| Home page at desktop and phone widths | No overlap or sideways scrolling. The demo CSV button downloaded the file |
+| [GitHub Actions](https://github.com/Tejahaha/frigga-assessment/actions) on Linux, commit `83295bf` | Both apps' checks and the dependency audit passed |
 | Demo CSV, the sample story above, and the two fixed CSV bugs, run through the built CSV rules | Gave the results described in this README |
 | Demo video link | Downloads without signing in |
 
