@@ -139,7 +139,7 @@ try {
       const layer = hero.querySelector(".hero-fibers");
       const c = layer.querySelector("canvas").getBoundingClientRect();
       const title = hero.querySelector("h1").getBoundingClientRect();
-      const example = hero.querySelector(".record-scene").getBoundingClientRect();
+      const example = hero.querySelector(".launch-video-cover").getBoundingClientRect();
       return {
         hero: { x: h.x, y: h.y, width: h.width, height: h.height },
         content: { x: content.x, width: content.width },
@@ -165,19 +165,6 @@ try {
     expect(Math.abs(geometry.exampleCenter - geometry.viewportWidth / 2)).toBeLessThan(1);
     expect(Math.abs(geometry.titleWidth - before.width)).toBeLessThan(1);
     expect(Math.abs(geometry.titleHeight - before.height)).toBeLessThan(1);
-    await page.getByRole("button", { name: "Duplicate", exact: true }).click();
-    const clipped = await page.locator(".record-sheet").evaluate((sheet) => {
-      return [".record-fields", ".record-decision"].some((selector) => {
-        const element = sheet.querySelector(selector);
-        return element.scrollHeight > element.clientHeight;
-      });
-    });
-    expect(clipped).toBe(false);
-    await page
-      .getByRole("button", { name: "Invalid email", exact: true })
-      .click();
-    await expect(page.locator(".decision-title")).toHaveText("\"missing-at\" is not a valid email: it needs a name, @ and a dotted domain.");
-    await page.getByRole("button", { name: "Passing", exact: true }).click();
     await page.screenshot({
       path: `${out}/landing-${before.viewport}-dark.png`,
       fullPage: true,

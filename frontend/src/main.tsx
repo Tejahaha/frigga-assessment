@@ -1,7 +1,8 @@
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { FileCheck2 } from "lucide-react";
 import Landing from "./Landing.js";
+import Logo from "./Logo.js";
+import { LandingFooter } from "./components/LandingContinuation.js";
 import { AuthProvider, Protected, useAuth } from "./auth/AuthContext.js";
 import { canLeaveWorkspace, usePath } from "./router.js";
 import { initSentry } from "./lib/sentry.js";
@@ -29,7 +30,7 @@ function MissingPage() {
   return (
     <main id="main-content" className="app-page page-container py-16">
       <h1 ref={heading} tabIndex={-1} className="text-3xl">Page not found</h1>
-      <p className="mt-3 text-app-secondary">Check the address or return to CSV Preflight.</p>
+      <p className="mt-3 text-app-secondary">Check the address or return to the home page.</p>
       <a className="inline-flex min-h-11 items-center text-app-primary-strong" href="/">Return home</a>
     </main>
   );
@@ -37,23 +38,23 @@ function MissingPage() {
 
 function SignedInChecker() {
   const { user } = useAuth();
-  return <Checker emailVerified={!!user?.emailVerified} />;
+  return <Checker emailVerified={!!user?.emailVerified} userId={user?.id} userEmail={user?.email} />;
 }
 
 function AccountNav({ path }: { path: string }) {
   const { status, user, signOut } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
-  if (status === "loading") return null;
-  if (!user) return <a className="nav-link" aria-current={path === "/login" ? "page" : undefined} href="/login">Sign in</a>;
+  // Signed out there is nothing to show: opening the checker asks for sign-in.
+  if (status === "loading" || !user) return null;
   return (
-    <>
+    <nav className="site-nav" aria-label="Account navigation">
       <a className="nav-link" href="/account" aria-current={path === "/account" ? "page" : undefined}>Account</a>
       <button type="button" className="nav-link" aria-disabled={signingOut} aria-busy={signingOut} onClick={() => {
         if (signingOut || !canLeaveWorkspace()) return;
         setSigningOut(true);
         void signOut().finally(() => setSigningOut(false));
       }}>{signingOut ? "Signing out…" : "Sign out"}</button>
-    </>
+    </nav>
   );
 }
 
@@ -63,7 +64,7 @@ function App() {
   const home = path === "/";
   const previousPath = useRef(path);
   useEffect(() => {
-    document.title = home ? "CSV Preflight" : `${Object.hasOwn(titles, path) ? titles[path] : "Page not found"} · CSV Preflight`;
+    document.title = home ? "AnyCSV · Check your CSV" : `${Object.hasOwn(titles, path) ? titles[path] : "Page not found"} · AnyCSV`;
     if (home && previousPath.current !== path) document.getElementById("landing-title")?.focus({ preventScroll: true });
     previousPath.current = path;
   }, [home, path]);
@@ -81,21 +82,11 @@ function App() {
         Skip to content
       </a>
       <header className="site-header page-container">
-        <a className="brand" href="/" aria-label="CSV Preflight" aria-current={home ? "page" : undefined}>
-          <FileCheck2 size={24} strokeWidth={1.5} aria-hidden="true" />
-          <span>CSV Preflight</span>
+        <a className="brand" href="/" aria-label="AnyCSV" aria-current={home ? "page" : undefined}>
+          <Logo size={26} />
+          <span>AnyCSV</span>
         </a>
-        <nav className="site-nav" aria-label="Main navigation">
-          <a className="nav-link nav-workflow" href="/#how-it-works">How it works</a>
-          <a
-            className={checker ? "nav-link current" : "nav-link"}
-            href="/check"
-            aria-current={checker ? "page" : undefined}
-          >
-            Open checker
-          </a>
-          <AccountNav path={path} />
-        </nav>
+        <AccountNav path={path} />
       </header>
       <Suspense fallback={<main id="main-content" className="page-container py-12"><p role="status">Loading {titles[path]?.toLowerCase() ?? "page"}…</p></main>}>
         {home ? <Landing /> : checker ? <Protected><SignedInChecker /></Protected>
@@ -103,17 +94,7 @@ function App() {
           : Object.hasOwn(titles, path) ? <AuthPages path={path} /> : <MissingPage />}
       </Suspense>
       </div>
-      {home && <footer className="site-footer page-container flex items-center justify-between gap-6 border-t border-app-border py-8 text-[length:var(--text-xs)] text-app-secondary max-[520px]:flex-col max-[520px]:items-start max-[520px]:gap-4">
-        <span>
-          CSV Preflight
-          <span className="footer-note">Check first. Import with care.</span>
-        </span>
-        <div className="flex items-center gap-6 max-[800px]:gap-4 max-[520px]:w-full max-[520px]:flex-wrap max-[520px]:justify-between max-[520px]:gap-3">
-          <a className="flex min-h-11 items-center" href="/check">Checker</a>
-          <a className="flex min-h-11 items-center" href="/#how-it-works">How it works</a>
-          <span className="max-[520px]:w-full max-[520px]:text-app-muted">Any headered CSV</span>
-        </div>
-      </footer>}
+      {home && <LandingFooter />}
     </>
   );
 }
