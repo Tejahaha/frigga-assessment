@@ -1,0 +1,76 @@
+Here is the full account of what I did, what I found, and where the investigation stopped.
+
+What I reviewed
+I worked in the local checkout at C:\Users\TEJA\hobby projects\frigga-csv, on branch main. The first git status showed no tracked changes.
+
+I read the contributor instructions in AGENTS.md, the local setup and verification instructions in README.md, and the architectural notes in docs/DESIGN-DECISIONS.md. I also inspected the shared CSV limits and routes, the CSV parser, validation and fix logic, the export guard, relevant unit tests, the frontend API client, server configuration, the OpenAPI source and components, the contract-test helper, and the test runner. I inspected environment-variable names only; I did not print secret values.
+
+The README describes a React frontend, Express backend, and MongoDB replica set. Its browser and integration runners compile files under .runtime, use disposable test databases, and write evidence under evidence/.
+
+Commands and tests I ran
+I checked the toolchain:
+
+node --version returned v22.20.0.
+npm.cmd --version returned 10.9.3.
+I tried rg for the initial file search, but it was unavailable in this PowerShell environment. I continued with PowerShell file reads and searches.
+
+The checks that completed were:
+
+Command	Result
+npm.cmd run test:unit	3 test files passed; 38 tests passed
+npm.cmd run test:frontend	4 test files passed; 18 tests passed
+npm.cmd run lint	Passed
+npm.cmd run typecheck	Passed
+The frontend test run printed jsdom messages saying scrollTo() and canvas getContext() were not implemented in that test environment. The tests still passed. I did not treat those messages as product defects.
+
+I also ran in-memory synthetic CSV probes by piping PowerShell here-strings to node --input-type=module and importing the existing built CSV core from dist/backend/core/src. These probes did not write files or use a database:
+
+200 columns: accepted; one record passed.
+201 columns: rejected with COLUMN_LIMIT, HTTP-style status 413.
+5,000 records: accepted; all passed.
+5,001 records: rejected with RECORD_LIMIT, status 413.
+I also submitted formula-like and ambiguous-date values to the core. The printed probe output contained counts, but not export eligibility, so I made no claim that their export behavior was verified.
+Confirmed bug 1: duplicate removal loses valid data
+Severity: High. The problem is in the Fixes working-copy logic, specifically the remove_duplicates branch of [operations.ts](</C:/Users/TEJA/hobby projects/frigga-csv/backend/core/src/operations.ts:105>). It affects the preview route used by Fixes on /check.
+
+I used this synthetic CSV:
+
+csvemail,date
+a@example.test,bad
+a@example.test,2026-12-12
+I marked column 1 (email) as unique and ran a remove_duplicates fix on that column. Before the fix, the CSV checker reported two total records: one passing and one rejected. The first row has an invalid date; the second row is valid.
+
+After the fix, replay reported one total record, zero passing, one rejected, and identified record 3—the valid row—as removed. That means the fix can remove the only row eligible for a cleaned export.
+
+I traced this to how fix replay chooses which duplicate to keep. It adds the first matching column value to a seen set even when that row fails another validation rule. The later valid row is then removed. The ordinary checker’s unique-value rule behaves differently: a rejected row does not reserve a unique value. That mismatch confirms the cause rather than merely suggesting it.
+
+A suitable regression test would use the CSV above and assert that duplicate removal retains record 3 and leaves one passing row. The fix should choose which row to retain using the same eligibility rule as validation, with defined behavior when multiple rows sharing a value are invalid. I did not change the code.
+
+Confirmed bug 2: valid semicolon CSV is rejected
+Severity: Medium. The problem is in delimiter selection in [read.ts](</C:/Users/TEJA/hobby projects/frigga-csv/backend/core/src/read.ts:40>). It affects CSV checking and therefore prevents later fixing or cleaned export for the affected file.
+
+I submitted this valid semicolon-delimited CSV:
+
+csv"Name, full";Note
+Alice;ok
+Bob;fine
+I expected two columns—Name, full and Note—and two passing records. Instead, the core threw AppError with code CSV_SYNTAX and status 422. Its message said line 1 had text immediately after a closing quote and instructed the user to put a comma after the quote. That advice is wrong for this valid semicolon CSV.
+
+The delimiter picker checks whether the first line contains any comma before considering semicolons. It counts the comma inside the quoted header value and chooses comma as the file delimiter. An unquoted Name;Note control file parsed successfully as semicolon CSV, which narrowed the defect to the quoted comma.
+
+A regression test should assert that the quoted-header input produces the two expected headers, two passing records, the semicolon conversion notice, and a correct cleaned CSV. A comma-delimited file with a quoted semicolon should be a control case. I did not change the code.
+
+What prevented the wider audit
+I attempted the repository’s full verification command, npm.cmd run verify. It stopped before its checks ran because the session’s read-only sandbox denied a write to evidence/final-lint.log with EPERM.
+
+I then attempted npm.cmd run test:e2e separately. It stopped during TypeScript compilation because writes to .runtime/compiled/... returned EPERM. I requested escalated execution for the runner, but the command helper could not create the escalated process and returned helper_unknown_error: setup refresh had errors. That error did not come from the application or its tests.
+
+As a result, I did not run the Mongo-backed integration suite, the built-app browser suites, the Google Sheets local-stub suite, or the measurement suite. I also did not start the supported local app and MongoDB stack. No database was altered.
+
+This means I cannot claim to have verified landing-page behavior, responsive layouts, keyboard focus or screen-reader semantics, sign-up and recovery, OAuth callbacks, session refresh, account deletion, browser downloads, Sheets import, API persistence, race conditions, offline recovery, or 200-column and 5,000-record browser behavior. The passing unit/frontend tests and direct core probes are evidence only for the narrower behavior they exercised.
+
+What I wrote
+I created [docs/agents/bugs.md](</C:/Users/TEJA/hobby projects/frigga-csv/docs/agents/bugs.md>). It records both confirmed bugs with severity, affected code and route, preconditions, reproduction, expected and actual behavior, evidence, impact, verified cause, suggested fix, and regression test. It also lists the commands run, the checks that passed, the runner failures, and the areas still unverified.
+
+I made no application-code changes and added no dependencies. The two findings are confirmed at the CSV-core level; the broader product investigation remains incomplete until the local integration and browser runners can write their disposable artifacts and run.
+

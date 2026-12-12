@@ -1,0 +1,35 @@
+I reviewed the AnyCSV repository’s current working tree for security defects, ran the checks the local environment allowed, and wrote the results to [docs/agents/security.md](</C:/Users/TEJA/hobby projects/frigga-csv/docs/agents/security.md>). I did not change application source code.
+
+What I reviewed
+I first read AGENTS.md, the security and architecture decisions in docs/DESIGN-DECISIONS.md, and testing/REDTEAM.md. I checked Git status and the security-relevant diff because the branch already had many uncommitted changes. The review describes those current files, rather than only the last committed version.
+
+I then traced the main data flows: browser requests into the API; authentication and account-scoped queries into MongoDB; uploaded CSV data into parsing, previews, downloads, and encrypted job files; and the separate Google sign-in, Sheets, and Gmail flows. I read the relevant auth routes, controller, service, repository, middleware, crypto and OAuth helpers, configuration, request schemas, database models, check and job repositories, upload and idempotency middleware, logging and error handling, CSV parsing and export code, browser API client, and existing security integration tests.
+
+This was a bounded code review. I did not send requests to production, Google, Gmail, real accounts, or data I do not own. I did not print .env values, tokens, cookies, OAuth codes, or personal data.
+
+Findings
+1. Medium: production configuration permits an HTTP application origin. The configuration accepts an http:// APP_ORIGIN in production. Auth and OAuth cookies receive the Secure flag only when that origin starts with https:, and OAuth redirect URIs use the configured origin. If someone deploys the application on a publicly reachable HTTP origin, session and OAuth traffic could cross an untrusted network without TLS. I confirmed the configuration behavior by tracing the code; I did not inspect an actual deployment or execute the isolated configuration reproduction. The practical fix is to require HTTPS origins in production, with any local exception restricted explicitly to test or development.
+
+2. Low: another signup request can invalidate an unverified user’s earlier verification link. When signup receives an address belonging to an unverified account, the service sends another verification email. The repository deletes the old verification token before saving the new one. Someone who knows that address could therefore cause an earlier link to fail and delay verification. Auth and email rate limits bound the request rate, and this behavior does not give that person the link or account access. I confirmed the token replacement in code; I could not run the disposable-account HTTP reproduction because the integration suite did not start. Preserving a still-valid token, or limiting replacement per account, would address it.
+
+Both findings, including affected code, impact, preconditions, safe reproduction steps, remedies, and confidence, are detailed in the document.
+
+Protections I observed
+The reviewed auth code hashes passwords with scrypt, compares hashes in constant time, keeps access tokens short-lived, and checks a user token version so resets and logout-everywhere can invalidate older access tokens. Refresh tokens are stored as hashes and rotated; reuse of a retired token triggers session revocation. The refresh cookie is HttpOnly and SameSite=Strict.
+
+OAuth flows use expiring, single-use state bound to a browser cookie and PKCE. Google sign-in also checks a nonce and identity claims after the code exchange. The design relies on receiving the ID token directly from the configured token endpoint over TLS rather than verifying its signature locally. I reviewed that behavior but did not test Google’s response.
+
+For account isolation, the check-history and job read and retry queries I inspected filter by the calling user ID. Google grants are stored and retrieved by user and purpose. The Mongo check schema and insertion path store summary counts rather than uploaded rows or filenames. Job payloads that can contain CSV values are encrypted in local files, and Google grants are encrypted per user and purpose. These are observations from code; I did not inspect a running database or files on disk.
+
+Request schemas reject unknown object fields. The upload handler limits multipart parts and file size, while CSV parsing has UTF-8, row, column, and field limits. Rate limits cover several API and email paths. Idempotency keys protect check uploads, Sheets imports, and Gmail sends from duplicate requests. Cleaned and rejected-row exports check for spreadsheet formula risks; Sheets writes values using Google’s RAW option. Original downloads intentionally preserve the uploaded bytes, so an untrusted original CSV can still contain formula-like text.
+
+Commands and results
+git status --short --branch and git diff established what was already changed in the working tree. I checked status again after testing.
+C:\Program Files\nodejs\npm.cmd run test:unit passed: 3 test files, 38 tests.
+C:\Program Files\nodejs\npm.cmd audit --offline --omit=dev --json reported zero advisories in the local cache for the reported production dependencies. Because the audit was offline, that result does not rule out advisories missing from the cache.
+C:\Program Files\nodejs\npm.cmd run test:integration did not reach the tests. TypeScript received TS5033 and EPERM while trying to write generated files under dist in the read-only environment. An elevated retry could not start because process setup failed.
+Calling npm through PowerShell initially hit the machine’s script execution policy; calling npm.cmd directly let the unit suite and offline audit run.
+I verified that [security.md](</C:/Users/TEJA/hobby projects/frigga-csv/docs/agents/security.md>) exists and appears as a new file in Git status. I did not alter the existing uncommitted source changes.
+
+The main limitation is runtime coverage: I could not confirm cross-account HTTP responses, refresh replay behavior, OAuth callbacks, cookie flags in responses, CSRF rejection, Mongo contents, job-file encryption on disk, or log redaction through integration tests. I also did not inspect repository history, generated artifacts, live deployment settings, or third-party systems. The controls I found are meaningful, but this review does not establish that the application is secure.
+

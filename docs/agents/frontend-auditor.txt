@@ -1,0 +1,10 @@
+2026-12-12 | commit 132d4dcf336d0d13a2a2cab82543fb0de653e0e2
+Read: working-tree frontend entry, routes, checker, auth, account, CSV, API client, integrations, styles, and backend core file map. Existing unrelated edits were left intact.
+Commands: git status/rev-parse; source listing and reads; npm.cmd run verify independently in frontend and backend. Frontend lint and TypeScript passed; Vite failed clearing dist (sandbox EPERM). Backend lint, TypeScript and formatting passed; build failed writing dist (sandbox EPERM). No frontend test script exists. Bundle size could not be measured.
+Five findings:
+1. Home, checker, account, five auth routes and a missing-page state are rendered by the path router.
+2. The checker uploads full CSV bytes to the server; checks and fix previews are server requests, while downloads are assembled in the browser.
+3. The working copy lives in React state; rule templates are saved in browser localStorage under the account ID.
+4. Google Sheets import, Gmail contact actions, history and account settings are reachable UI.
+5. Responsive CSS, keyboard/status affordances and reduced-motion rules exist; build verification was blocked by dist write permissions.
+Could not check: live browser flows, external integrations, visual rendering, bundle size or a complete build because this audit was read-only and the sandbox denied generated dist writes.

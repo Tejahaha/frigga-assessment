@@ -1,0 +1,13 @@
+AnyCSV backend summary (working tree, 2026-12-12)
+
+The Express API mounts health and readiness checks plus versioned auth, CSV checks, jobs, Google Sheets import, and Gmail sending. CSV parsing and rules live in backend/core/src; check history stores account-owned summary counts. Evaluation and Sheets import run through a Mongo-backed, in-process worker, with encrypted job payload files.
+
+Request path: browser -> request ID/logging/security headers/CORS -> origin check/bearer identification/rate limit -> route validation and guards -> controller or service -> Mongoose repository/MongoDB. See backend/src/app.ts:114-172, backend/src/modules/checks/service.ts:28-107, backend/src/modules/jobs/worker.ts:50-79.
+
+Routes: public GET /health and /ready (backend/src/modules/health/routes.ts:15-24); development-only GET /docs and /openapi.json (backend/src/app.ts:144-147; backend/src/modules/docs/routes.ts:12-25). /api/v1/client-config is public (backend/src/app.ts:148-160). Auth endpoints cover signup, login, refresh, logout, account, email verification, password actions, and Google sign-in (backend/src/modules/auth/routes.ts:67-140). Protected CSV endpoints are GET/POST /api/v1/checks and POST /api/v1/checks/preview and /evaluate (backend/src/modules/checks/routes.ts:35-46). Protected job polling/retry is GET /api/v1/jobs/:id and POST /:id/retry (backend/src/modules/jobs/routes.ts:33-51). Google connection/import routes and Gmail connection/send routes have authenticated and, for sensitive actions, verified-user guards (backend/src/modules/sheets/routes.ts:35-115; backend/src/modules/gmail/routes.ts:50-128).
+
+Architecture: app.ts composes modules and middleware; auth.ts validates bearer tokens against the current Mongo user token version; Mongoose schemas hold users, tokens, check summaries, idempotency keys, jobs, grants, OAuth state, and migrations (backend/src/app.ts:71-172; backend/src/middleware/auth.ts:22-63; backend/src/db/models.ts:13-162). Uploads use bounded in-memory Multer storage (backend/src/middleware/upload.ts:16-27). Check summaries copy only counts, while row details return in the response (backend/src/modules/checks/repository.ts:31-49; backend/src/modules/checks/controller.ts:15-25). The worker claims jobs, limits concurrency, retries server errors, and seals evaluation output (backend/src/modules/jobs/worker.ts:50-105).
+
+Verification: backend npm run verify passed lint, typecheck, and format:check; build could not emit into backend/dist because this session denied writes (TS5033 EPERM). No automated tests are included in the backend scripts (backend/package.json:9-19).
+
+Scope: This is a source review, not a live API or Mongo test. No confirmed bug or data leak was established from the files inspected.

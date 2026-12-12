@@ -1,0 +1,193 @@
+I’ll use the saved report to give you a detailed account here, including exactly what I added, what ran, what failed and what remains blocked.
+
+
+Recalled notes on
+frigga-csv
+
+Ran
+"C:\\Windows\\System32\\WindowsPowerShell\\v1.0…
+I inspected the checkout, identified gaps in the existing coverage, added 16 focused test cases, ran the checks that could execute, preserved a failing regression that exposes a session race, and wrote the detailed report to [docs/agents/tester.md](</C:/Users/TEJA/hobby projects/frigga-csv/docs/agents/tester.md>).
+
+The final executed results were 48 unit tests passed, 22 frontend tests passed, and one frontend test failed. Lint, TypeScript checking and Git whitespace checks passed. Integration tests, the production build and built-app browser workflows remained blocked by local execution restrictions, so I cannot claim that the entire application has been thoroughly verified.
+
+What I inspected before changing anything
+
+I first checked the actual working tree with git status, git branch --show-current, git diff and git diff --stat. The checkout was on main. At the start, there were no tracked changes; docs/agents/ was untracked.
+
+I read the contributor instructions in AGENTS.md, the setup and verification instructions in README.md, the package scripts, the design decisions, and the backend test guide. I also inspected the shared limits and request schemas, the API response schemas and OpenAPI builder, and the helper that validates responses against the published contracts.
+
+For the implementation and existing coverage, I examined the CSV parser, rules, fixes and exports; the frontend API client and session handling; checker states; column controls; template matching; job storage and encryption; crypto helpers; Mongo setup; and the integration, browser and measurement runners. I reviewed the existing tests for authentication, ownership, checks, jobs, security and Google-provider workflows.
+
+I used the existing edge-case checklist to consider limits, malformed input, Unicode, failures and concurrent actions. I kept the existing frameworks and helpers. I added no dependencies.
+
+The gaps I selected
+
+The repository already had substantial coverage for malformed CSV, empty files, invalid encodings, ambiguous dates, formula risks, byte and row limits, authentication, ownership, privacy, provider failures and worker recovery. I avoided simply duplicating those cases.
+
+The additions focused on:
+
+Accepting exactly 200 columns and rejecting 201.
+Processing 5,000 rows with 200 columns while respecting the 1 MiB limit.
+Preserving cells and order through fixes, undo and rejected-row export.
+Enforcing operation and generated-data limits.
+Preserving request bodies and idempotency keys across authentication retries.
+A pending refresh completing after sign-out.
+Accessible pending states, result announcements and focus.
+Navigation and editing behavior for a 200-column file.
+Encrypted job-file integrity and ownership-sensitive retry behavior.
+Concurrent identical HTTP uploads under one idempotency key.
+Exactly what I added
+
+In backend/tests/unit/boundaries.test.ts, I added six tests.
+
+The first constructs a CSV with exactly 200 columns, checks it, exports it, parses the export, and compares every header and cell with the input. It then adds column 201 and asserts that the parser rejects it with COLUMN_LIMIT.
+
+The second constructs 5,000 unique data rows with 200 columns. The first cell identifies the row and the remaining cells are blank, allowing the file to stay below 1 MiB. It checks the total, passing and rejected counts, then compares the complete parsed export with the original table. This checks preservation across the entire supported row-and-column workload, rather than checking only the first or last row.
+
+The third uses synthetic cells containing HTML-looking text, a path-looking value, quotes, an embedded newline, Unicode and an emoji. It applies a blank-fill operation, checks the resulting export, reconstructs the original working copy without the operation, and confirms that the original input buffer was not mutated.
+
+The fourth checks rejected-row export with short records, long records and quoted multiline cells. It verifies that extra-value columns are added, missing cells are padded, original values are preserved, and the problem description remains in the correct final column.
+
+The fifth checks the operation limit. Fifty operations are accepted and replayed; the fifty-first is rejected. It also checks malformed settings, including null operations, fractional positions and an unexpected __proto__ field.
+
+The sixth checks that a multiplication fix cannot create column 201 and that a blank-fill fix cannot insert a value beyond the supported cell-length limit.
+
+All six boundary tests passed.
+
+In backend/tests/unit/performance.test.ts, I added one bounded performance test. It measures parsing plus cleaned export for two supported-limit workloads. I describe the exact methodology and results below.
+
+In frontend/src/Checker.test.tsx, I added one test that holds an upload response open. While the request is pending, it checks the accessible pending state, tries another click, and confirms that only one upload request was sent. After releasing the response, it verifies that focus moves to the results heading and that the polite live region announces the completed counts.
+
+While developing that test, I initially assumed the button used native disabled. The component actually uses aria-disabled to retain focus. I corrected the test to check that existing behavior. I also corrected the test to wait for asynchronous upload preparation before counting requests. Those were test assumptions, not application defects. The completed test passed.
+
+In frontend/src/ColumnPanel.test.tsx, I added two tests.
+
+One creates a 200-column result and verifies that only six column rows render at once. It searches for column 200, checks the no-match state, and then simulates a problem-column jump. It verifies that the last column’s labelled type control becomes available and receives focus.
+
+The other verifies that edits cannot commit while checking or importing. It then unlocks the panel and verifies that changing the required rule produces the correct position-based override.
+
+Both column-panel tests passed.
+
+In frontend/src/api/races.test.tsx, I added two tests.
+
+The first sends a synthetic mutation that receives a 401, refreshes the session, retries, and receives another 401. It verifies that there is only one refresh and one retry, that the mutation body remains identical, and that the idempotency key is preserved across both attempts. This test passed.
+
+The second tests whether a delayed refresh can restore a session after sign-out. This test failed consistently and remains in the repository.
+
+In backend/tests/integration/job-files.test.ts, I added two tests intended to run against the existing disposable real-Mongo setup.
+
+The first creates jobs with synthetic private values and checks that neither the sealed files nor Mongo job documents contain those values in plaintext. It verifies that the legitimate payload can be read, then tests three integrity boundaries: copying ciphertext into another job’s input, copying input ciphertext into an output file, and flipping a ciphertext byte. Those operations should fail authentication or return no output.
+
+The second checks retry and cleanup behavior. It verifies that another owner cannot retry a job, that a legitimate retry preserves the same job identity and spreadsheet progress, that an already queued job cannot be retried again, and that successful completion deletes the input file.
+
+In backend/tests/integration/concurrent-checks.test.ts, I added another two tests.
+
+The first sends four identical uploads concurrently with the same idempotency key. It accepts the documented outcomes—successful completion or an in-progress conflict—and then checks that a subsequent replay refers to the same saved result. It also checks that there is exactly one summary and one idempotency record for that user and key.
+
+The second checks the column boundary over HTTP: 200 columns should succeed, 201 should return the published error shape with COLUMN_LIMIT, and rejected input should not add another summary.
+
+Those four new integration tests were written and typechecked, but they did not execute. I have not represented them as passing.
+
+The bug I reproduced
+
+The confirmed regression is in the frontend session handling in frontend/src/api/client.ts.
+
+The test performs this sequence:
+
+Establish a synthetic signed-in session.
+Start a refresh request and hold its response.
+Call setSession(null) to sign out.
+Complete the earlier refresh with the previous session.
+Inspect the final session-change notification.
+The expected final notification is null, because the user signed out. The actual notification contains synthetic-user.
+
+Vitest reported:
+
+textAssertionError: expected 'synthetic-user' to be null
+The narrow test and repeated full frontend runs reproduced the same failure. The source applies the completed refresh through setSession(session) without checking whether the session changed while the request was pending.
+
+This proves that stale refresh work can restore the earlier client identity. It does not prove a server authentication bypass, and I did not reproduce the timing against a running browser and backend. I left the failing test intact and did not change application behavior, as you requested.
+
+What I ran and the results
+
+All npm commands used C:\Program Files\nodejs\npm.cmd from the repository root.
+
+Command	Result
+npm.cmd run test:unit -- backend/tests/unit/boundaries.test.ts	Passed during the initial test batches.
+npm.cmd run test:frontend -- frontend/src/api/races.test.tsx	Retry-preservation test passed; sign-out race failed.
+npm.cmd run test:frontend -- frontend/src/Checker.test.tsx	Initial test assumptions corrected; completed case subsequently passed.
+npm.cmd run test:frontend -- frontend/src/Checker.test.tsx frontend/src/ColumnPanel.test.tsx	8 tests passed across 2 files.
+npm.cmd run test:unit -- backend/tests/unit/boundaries.test.ts backend/tests/unit/performance.test.ts	7 tests passed across 2 files.
+npm.cmd run test:unit -- backend/tests/unit/performance.test.ts --disableConsoleIntercept --reporter=verbose	Passed and printed the raw timing measurements.
+npm.cmd run test:unit	Final full run: 48 passed across 5 files.
+npm.cmd run test:frontend	Final full run: 22 passed and 1 failed across 6 files.
+npm.cmd run lint	Final run passed.
+npm.cmd run typecheck	Passed, including the new integration test files.
+git diff --check	Passed.
+Lint caught four unnecessary quote escapes in my new boundary test during development. I removed those escapes and reran lint successfully.
+
+The frontend runs also emitted jsdom messages about unsupported scrolling and canvas APIs. Those messages are test-environment limitations; they are not evidence that the equivalent browser behavior passed or failed.
+
+What prevented the remaining execution
+
+I attempted:
+
+powershellnpm.cmd run test:integration -- backend/tests/integration/job-files.test.ts
+Compilation failed before any integration test ran because TypeScript could not write generated files under dist. The errors were TS5033 with EPERM.
+
+I also established that this npm integration script does not forward the file argument as a Vitest filter. Had compilation succeeded, it would have run the full integration project; I therefore did not claim a narrow integration result.
+
+I requested an elevated retry of:
+
+powershellnpm.cmd run test:integration
+That process could not start. The execution system returned:
+
+texthelper_unknown_error: setup refresh had errors
+The production-build request failed to launch with the same error.
+
+I also requested the following local runners in a sequential command:
+
+powershellnpm.cmd run test:e2e
+npm.cmd run test:import
+npm.cmd run measure
+That command process failed to start, so none of those runners executed. I did not use an existing dist directory as evidence that the current source had built successfully.
+
+The performance measurements
+
+I measured the current source through Vitest on Node v22.20.0, Windows, with an AMD Ryzen 9 8940HX processor.
+
+Input generation happened outside the timed region. Each workload received one warmup, followed by five sequential samples. Each sample measured inspect(bytes) plus exportCSV(result). After timing, the test checked the passing count and nonempty output.
+
+Workload	Input size	Five measurements	Median
+5,000 rows × 200 columns	1,019,780 bytes	327.68, 318.22, 297.31, 310.00, 317.23 ms	317.23 ms
+Exact 1 MiB, 300 rows with long note cells	1,048,576 bytes	33.69, 31.47, 31.15, 30.43, 31.61 ms	31.47 ms
+The wide file is intentionally sparse. Filling every cell at the maximum row and column counts would exceed the supported byte cap, so that would not be a valid supported workload.
+
+These measurements establish a local parser/export baseline. They do not include HTTP, Mongo, authentication, browser rendering, disk or Google latency. I did not measure memory peaks, concurrent-user capacity, sustained throughput or deployment performance. I also avoided a machine-dependent latency assertion that could become flaky on another computer.
+
+What the results say about safety
+
+The executed tests provide evidence for specific protections: bounded CSV processing, preservation of tested input buffers and exported cells, stable header and row order, selected hostile text remaining data, fix limits, existing formula-guard behavior, strict schema checks and crypto primitives.
+
+The frontend tests provide evidence for selected pending, error and result states; accessible control names; live-region attributes; focus transitions; prevention of duplicate submission; and preservation of mutation requests across a single refresh retry.
+
+Source inspection also showed account-scoped queries, count-only summaries, hashed session tokens, encrypted grants and job files, server-side provider calls, RAW Sheets writes, origin checks and rate limits. However, the integration tests for those controls did not run in this session. I cannot claim that runtime Mongo privacy, ownership enforcement, encrypted grant persistence, durable idempotency, cookie rotation or recovery passed.
+
+The app therefore has tested protections, but this work does not justify saying that the whole app is safe. The retained session race is a concrete issue, and the blocked integration and browser categories still need execution.
+
+What remains unverified
+
+The remaining work includes real-Mongo authentication, ownership, privacy, idempotency and recovery tests; the four new integration tests; Google Sheets and Gmail local-stub workflows; a fresh production build; actual browser downloads and original-byte preservation; preview/apply/undo flows; outage recovery; responsive layouts; reduced motion; keyboard and screen-reader checks; and HTTP performance measurement.
+
+I did not run test:ui, test:hero, test:ghost or the aggregate verify command. I did not perform unrestricted fuzzing, penetration testing, an exhaustive Unicode-input investigation or a dependency audit during this testing pass.
+
+Other asynchronous scenarios also remain open: account switching during refresh, cross-tab Web Locks, aborted polling, out-of-order previews, import cancellation and rapid undo/recheck sequences.
+
+What I preserved and documented
+
+During the work, independent edits appeared in the parser, fix implementation, existing core tests, documentation and .github/ content. I inspected the relevant differences and left them untouched. The final 48-unit-test total includes three independently added tests concerning duplicate retention and quoted delimiter detection. They passed, but I did not write or implement those changes.
+
+I made no application-behavior changes, added no dependency, altered no contract, exposed no secret and touched no production system. I preserved the failing session regression.
+
+The saved tester.md contains the file-by-file additions, exact command outcomes, test-development corrections, bug reproduction, raw performance samples, working-tree attribution, safety evidence and every blocked category. Of the 16 tests I added, 12 executed: 11 passed and one failed. The other four remain unexecuted integration tests.
+
