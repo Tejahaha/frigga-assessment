@@ -1,5 +1,19 @@
 # backend/src/lib/
 
+## Files at a glance
+
+Each source file starts with its input, output and expected-behavior notes. The same boundaries are summarized here so you can choose what to read first.
+
+| File | Takes | Returns or produces | Expected behavior |
+| --- | --- | --- | --- |
+| [connections.ts](connections.ts) | Settings, models, account id, purpose and optional grant data. | Load/save/remove operations; load returns null for missing or unreadable grants. | Bind ciphertext to its owner and integration purpose. |
+| [crypto.ts](crypto.ts) | Passwords, keys, tokens or plaintext plus the required context. | Hashes, random tokens, sealed data, verified claims or decrypted bytes. | Reject invalid signatures/context; encrypted values stay bound to their purpose. |
+| [errors.ts](errors.ts) | A failure message and optional code/details or retry delay. | Typed AppError instances and readable retry text. | The error middleware is responsible for turning these into JSON. |
+| [logger.ts](logger.ts) | Settings and an optional log destination, or an error to summarize. | A configured logger or a short error description. | Redact known credential, contact and CSV-value fields. |
+| [oauth.ts](oauth.ts) | Settings, models, browser request/response and a consent purpose. | Consent URLs, consumed flow details, token responses or a popup result. | Use single-use state and PKCE; keep Google credentials on the server. |
+| [sentry.ts](sentry.ts) | Validated deployment settings. | Whether server error reporting is enabled. | Do not send request bodies or account contact details in reports. |
+
+
 Helpers shared by middleware and feature modules. None of these files register routes. Security-sensitive code lives here, so a change here affects every feature that uses it.
 
 ---
@@ -19,7 +33,7 @@ Helpers shared by middleware and feature modules. None of these files register r
 - **When changed:** login, every signed-in request, every stored Google grant and every queued job. `tests/unit/security.test.ts` covers it.
 - **Likely changes:**
   - **Raising scrypt cost:** change `scryptCost` in `config.ts`. Existing hashes keep verifying with their stored cost; new hashes use the new one.
-  - **Moving to RS256 or key rotation:** replace `signJwt`/`verifyJwt` with the `jose` library (see the `ponytail:` comment). That requires asking before adding the dependency.
+  - **Moving to RS256 or key rotation:** replace `signJwt`/`verifyJwt` with the `jose` library (see the `Design note:` comment). That requires asking before adding the dependency.
   - **Changing the encryption format or a context string:** everything already sealed becomes unreadable. Grants then read as "not connected", and queued jobs fail.
 
 ### `errors.ts`
@@ -58,12 +72,12 @@ Helpers shared by middleware and feature modules. None of these files register r
   - `finishOAuth` consumes the state once. It returns null if the state is unknown, expired, reused, or from another browser.
   - `exchangeCode` trades the authorization code for tokens.
   - `popupResult` renders the tiny page the consent popup lands on. It posts one fixed word to the app over `BroadcastChannel`. For Sheets it can stay open and navigate to the new spreadsheet.
-- **Maintains:** login-CSRF and code-injection protection: someone else's Google grant can never attach to your account. Redirect URIs are `APP_ORIGIN` plus the route from `appConfig.apiRoutes`.
+- **Maintains:** login-CSRF and code-injection protection: someone else's Google grant can never attach to your account. Redirect URIs are `APP_ORIGIN` plus the route from `apiRoutes`.
 - **When changed:** all three Google flows. `tests/integration/auth.test.ts` and `import.test.ts` exercise it against a local Google stub.
 - **Likely changes:**
-  - **Changing callback paths:** edit `shared/app.config.ts` → `apiRoutes`. Update the authorized redirect URIs in Google Cloud Console too, or Google answers `redirect_uri_mismatch`.
+  - **Changing callback paths:** edit `backend/src/routes.ts` → `apiRoutes`. Update the authorized redirect URIs in Google Cloud Console too, or Google answers `redirect_uri_mismatch`.
   - **Popup page text:** edit `popupResult`. Keep it echoing nothing from the request (XSS), and keep the `nonce` on the script (CSP).
-  - **Extending the 10-minute state lifetime:** edit `auth.oauthStateMs` in `shared/app.config.ts`.
+  - **Extending the 10-minute state lifetime:** edit `authPolicy.oauthStateMs` in `backend/src/modules/auth/policy.ts`.
 
 ### `connections.ts`
 - **What it is:** load/save/remove of a user's Google grant per purpose (`sheets` or `gmail`). Grants are sealed with AES-GCM, using `google:<purpose>:<userId>` as the context.

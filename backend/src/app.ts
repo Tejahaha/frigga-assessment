@@ -1,8 +1,16 @@
+/**
+ * Connect the HTTP boundary, feature services and storage.
+ *
+ * Takes: Settings, database, logger and optional test hooks.
+ * Returns: The Express app, worker and feature service instances.
+ * Expected: Mount security checks before feature routes and error handling last.
+ */
+import { jobPolicy } from "./modules/jobs/policy.js";
+import { rateLimitPolicy } from "./middleware/rateLimit.policy.js";
 // Composition root: builds every module from Settings and wires middleware in this order:
 // requestId -> pino-http -> helmet -> CORS -> Origin check -> auth -> rate limit -> (per route: body limit,
 // validate, idempotency) -> controller -> 404 -> error handler.
 import express from "express";
-import path from "node:path";
 import type { Settings } from "./config.js";
 import type { Database } from "./db/connection.js";
 import type { Logger } from "./lib/logger.js";
@@ -27,7 +35,6 @@ import { gmailService } from "./modules/gmail/service.js";
 import { gmailRoutes } from "./modules/gmail/routes.js";
 import { healthRoutes } from "./modules/health/routes.js";
 import { docsRoutes } from "./modules/docs/routes.js";
-import { appConfig } from "../../shared/app.config.js";
 
 export type AppDeps = {
   settings: Settings;
@@ -42,57 +49,115 @@ export type AppDeps = {
   /** Tests raise limits they are not exercising. */
   rateLimits?: Partial<RateLimits>;
 };
-type Window = { limit: number; windowMs: number };
-type Bucket = { burst: number; refillMs: number };
-export type RateLimits = { auth: Window; refresh: Window; api: Window; uploads: Bucket; email: Bucket };
 
-export function createApp({ settings, db, logger, emailSink, sentry = false, jobs: jobOptions, now, rateLimits }: AppDeps) {
-  const limits: RateLimits = { ...appConfig.rateLimits, uploads: { ...appConfig.rateLimits.uploads, burst: settings.uploadBurst }, ...rateLimits };
+type Window = {
+  limit: number;
+  windowMs: number;
+};
+
+type Bucket = {
+  burst: number;
+  refillMs: number;
+};
+
+export type RateLimits = {
+  auth: Window;
+  refresh: Window;
+  api: Window;
+  uploads: Bucket;
+  email: Bucket;
+};
+
+export function createApp({
+  settings,
+  db,
+  logger,
+  emailSink,
+  sentry = false,
+  jobs: jobOptions,
+  now,
+  rateLimits,
+}: AppDeps) {
+  const limits: RateLimits = {
+    ...rateLimitPolicy,
+    uploads: { ...rateLimitPolicy.uploads, burst: settings.uploadBurst },
+    ...rateLimits,
+  };
   const { models, connection } = db;
   const sendEmail = createEmailSender(settings, emailSink);
   const grants = connections(settings, models);
   const jobs = jobRepository(settings, models);
   const uploads = new TokenBucket(limits.uploads.burst, limits.uploads.refillMs, now);
   const emailBucket = new TokenBucket(limits.email.burst, limits.email.refillMs, now);
-
   const sheets = sheetsService(settings, grants, jobs);
   const gmail = gmailService(settings, grants);
   const auth = authService({
-    settings, repo: authRepository(models), connection, sendEmail, logger,
+    settings,
+    repo: authRepository(models),
+    connection,
+    sendEmail,
+    logger,
     async onAccountDeleted(userId) {
       await jobs.deleteFilesForUser(userId);
-      if (settings.gmail) await gmail.disconnect(userId).catch(() => {});
+      if (settings.gmail) {
+        await gmail.disconnect(userId).catch(() => {});
+      }
     },
   });
   const checks = checkService(checkRepository(models), jobs);
-  const worker = createWorker(jobs, { evaluate: evaluateHandler, ...(settings.sheets ? { sheets_import: sheets.handler } : {}) }, logger, { ...appConfig.jobs, ...jobOptions });
-
+  const worker = createWorker(
+    jobs,
+    { evaluate: evaluateHandler, ...(settings.sheets ? { sheets_import: sheets.handler } : {}) },
+    logger,
+    { ...jobPolicy, ...jobOptions },
+  );
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", settings.trustProxy);
   app.use(requestId(), httpLogger(logger), securityHeaders(settings), cors(settings));
   // Keep local cookies and OAuth callbacks on the configured browser origin.
-  if (settings.env === "development") app.use((req, res, next) => {
-    if (req.method !== "GET" || !req.accepts("html")) return next();
-    const canonical = new URL(settings.frontendOrigin);
-    const host = req.get("host");
-    const aliases = new Set(["localhost", "127.0.0.1"]);
-    let requested: URL;
-    try { requested = new URL(`http://${host}`); } catch { return next(); }
-    if (aliases.has(canonical.hostname) && aliases.has(requested.hostname) &&
-      requested.hostname !== canonical.hostname && requested.port === canonical.port) {
-      return void res.redirect(302, canonical.origin + req.originalUrl);
-    }
-    next();
-  });
+  if (settings.env === "development") {
+    app.use((req, res, next) => {
+      if (req.method !== "GET" || !req.accepts("html")) {
+        return next();
+      }
+      const canonical = new URL(settings.frontendOrigin);
+      const host = req.get("host");
+      const aliases = new Set(["localhost", "127.0.0.1"]);
+      let requested: URL;
+      try {
+        requested = new URL(`http://${host}`);
+      } catch {
+        return next();
+      }
+      if (
+        aliases.has(canonical.hostname) &&
+        aliases.has(requested.hostname) &&
+        requested.hostname !== canonical.hostname &&
+        requested.port === canonical.port
+      ) {
+        return void res.redirect(302, canonical.origin + req.originalUrl);
+      }
+      next();
+    });
+  }
   app.use(healthRoutes(db));
-  if (settings.env === "development") app.use(docsRoutes());
-
+  if (settings.env === "development") {
+    app.use(docsRoutes());
+  }
   const api = express.Router();
-  api.use(originCheck(settings, logger), identify(settings, models), windowLimit("api", limits.api, logger));
-  api.get("/client-config", (_req, res) => ok(res, {
-    environment: settings.env, sentryDsn: settings.sentryFrontendDsn ?? null, googleLogin: !!settings.googleLogin,
-  }));
+  api.use(
+    originCheck(settings, logger),
+    identify(settings, models),
+    windowLimit("api", limits.api, logger),
+  );
+  api.get("/client-config", (_req, res) =>
+    ok(res, {
+      environment: settings.env,
+      sentryDsn: settings.sentryFrontendDsn ?? null,
+      googleLogin: !!settings.googleLogin,
+    }),
+  );
   api.use("/auth", authRoutes(settings, models, auth, logger, emailBucket, limits));
   api.use("/checks", checkRoutes(checks, models, logger, uploads));
   api.use("/jobs", jobRoutes(jobs));
@@ -101,12 +166,8 @@ export function createApp({ settings, db, logger, emailSink, sentry = false, job
   api.use(notFound);
   app.use("/api/v1", api);
   app.use("/api", notFound);
-
-  // The built frontend: static files, and index.html for every other path (/, /check, /login, ...).
-  const publicRoot = path.resolve("frontend/dist");
-  app.use(express.static(publicRoot, { index: false }));
-  app.get("/{*path}", (_req, res, next) => res.sendFile(path.join(publicRoot, "index.html"), (err) => err && next(err)));
-
+  // This process serves the API only. The frontend has its own development/static server.
+  app.use(notFound);
   app.use(errorHandler(logger, sentry));
   return { app, worker, services: { auth, checks, sheets, gmail, jobs } };
 }

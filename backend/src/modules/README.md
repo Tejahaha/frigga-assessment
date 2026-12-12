@@ -7,13 +7,13 @@ One folder per feature. Larger modules follow the same layers:
 | `routes.ts` | URL + middleware stack per endpoint | No business logic |
 | `controller.ts` | HTTP in/out: reads `res.locals.input`, sets cookies, calls `ok()` | No Mongo |
 | `service.ts` | Decisions and rules | No `req`/`res` |
-| `repository.ts` | Mongo reads/writes | Every query is scoped by `userId` |
+| `repository.ts` | Mongo reads/writes | Account-owned reads include the owner; system/token queries use their explicit keys |
 
-Route paths come from `shared/app.config.ts` → `apiRoutes`, so the browser, the server and OAuth redirects always agree. Request shapes come from `shared/schemas.ts`.
+Route paths come from `backend/src/routes.ts` → `apiRoutes`, so the browser, the server and OAuth redirects always agree. Request shapes come from the feature’s `schemas.ts`.
 
 **Adding an endpoint:**
 1. Add its path to `apiRoutes`.
-2. Add a schema in `shared/schemas.ts`.
+2. Add a schema in the feature’s `schemas.ts`.
 3. Register it in the module's `routes.ts` with the right guards.
 4. Add an entry in `docs/openapi.ts` and run `npm run openapi`.
 5. Add an integration test.
@@ -43,7 +43,7 @@ Route paths come from `shared/app.config.ts` → `apiRoutes`, so the browser, th
 - **Maintains:** cookie flags. `secure` is on when `APP_ORIGIN` is https.
 - **Likely changes:**
   - **Changing where users land after Google sign-in:** edit the `/check` redirect.
-  - **Changing cookie lifetime:** edit `auth.refreshTokenMs` in `shared/app.config.ts`. It also sets how long the token is stored.
+  - **Changing cookie lifetime:** edit `authPolicy.refreshTokenMs` in `backend/src/modules/auth/policy.ts`. It also sets how long the token is stored.
 
 ### `auth/service.ts`
 - **What it is:** the account rules.
@@ -57,8 +57,8 @@ Route paths come from `shared/app.config.ts` → `apiRoutes`, so the browser, th
 - **Maintains:** every security property `tests/integration/auth.test.ts` checks.
 - **Likely changes and their effects:**
   - **Email wording:** edit the `subject`/`text` strings here.
-  - **Lockout numbers and token lifetimes:** edit `auth` in `shared/app.config.ts`.
-  - **Password rules** (minimum length, common-password list): edit `shared/schemas.ts` and `auth.passwordMinLength`. Existing passwords keep working.
+  - **Lockout numbers and token lifetimes:** edit `auth` in `backend/src/modules/auth/policy.ts`.
+  - **Password rules** (minimum length, common-password list): edit `backend/src/modules/auth/schemas.ts` and `authPolicy.passwordMinLength`. Existing passwords keep working.
   - **Letting unverified users import or send:** remove `requireVerified` from those routes. Anyone could then connect Google to an address they don't own.
 
 ### `auth/repository.ts`
@@ -96,7 +96,7 @@ Route paths come from `shared/app.config.ts` → `apiRoutes`, so the browser, th
 - **What it is:** insert, find and page summaries, always filtered by `userId`.
   - `insert` refuses summaries whose counts don't add up, and copies only known fields, so row values can't slip in.
   - `page` sorts newest first and returns an opaque `_id` cursor.
-- **Likely change:** **page size.** Edit `history.pageSize` and `maximumPageSize` in `shared/app.config.ts`.
+- **Likely change:** **page size.** Edit `historyPolicy.pageSize` and `maximumPageSize` in `backend/src/modules/checks/policy.ts`.
 
 ## jobs/: background work
 
@@ -118,12 +118,12 @@ Route paths come from `shared/app.config.ts` → `apiRoutes`, so the browser, th
   - Each instance only claims job types it has a handler for.
 - **Maintains:** jobs survive restarts; a crashed run is retried after its lock (60 s) expires.
 - **Likely changes:**
-  - **Concurrency and attempts:** edit `jobs` in `shared/app.config.ts`.
+  - **Concurrency and attempts:** edit `jobs` in `backend/src/modules/jobs/policy.ts`.
   - **A new job type:**
     - add it to the `Job.type` enum in `db/models.ts`;
     - write a `JobHandler`;
     - register it in `createWorker(...)` in `app.ts`.
-  - **Outgrowing one instance:** see the `ponytail:` comment (BullMQ and similar).
+  - **Outgrowing one instance:** see the `Design note:` comment (BullMQ and similar).
 
 ### `jobs/routes.ts`
 - **What it is:**
@@ -187,8 +187,8 @@ Route paths come from `shared/app.config.ts` → `apiRoutes`, so the browser, th
   - A per-process guard allows one send at a time per user.
 - **Maintains:** no duplicate sends, and the sender always matches the connected account. Disabled unless `GMAIL_SEND_ENABLED=true`.
 - **Likely changes:**
-  - **HTML email:** change `Content-Type` in `message()` and encode the HTML body. Subject and body caps live in `gmail` in `shared/app.config.ts`.
-  - **Multiple instances:** the one-at-a-time guard is per process (see the `ponytail:` comment).
+  - **HTML email:** change `Content-Type` in `message()` and encode the HTML body. Subject and body caps live in `gmail` in `backend/src/modules/gmail/policy.ts`.
+  - **Multiple instances:** the one-at-a-time guard is per process (see the `Design note:` comment).
 
 ## health/
 

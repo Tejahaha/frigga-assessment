@@ -1,8 +1,18 @@
 # backend/src/db/
 
+## Files at a glance
+
+Each source file starts with its input, output and expected-behavior notes. The same boundaries are summarized here so you can choose what to read first.
+
+| File | Takes | Returns or produces | Expected behavior |
+| --- | --- | --- | --- |
+| [connection.ts](connection.ts) | Mongo URI, database name, logger and optional retry interval. | Models, connection, initial-start promise, readiness check and close function. | Retry unavailable Mongo; readiness requires migrations and a replica set. |
+| [migrations.ts](migrations.ts) | The database models. | The names of migrations applied on this run. | Record completed migrations so later starts do not repeat them. |
+| [models.ts](models.ts) | A Mongoose connection. | Typed models for accounts, summaries, jobs, grants, tokens and migrations. | Persist check counts, not CSV cells, source filenames or per-row errors. |
+
+
 Everything about MongoDB: one connection, the schemas, and the migrations. Only repositories (`modules/*/repository.ts`) and a few helpers (`lib/connections.ts`, `lib/oauth.ts`, `middleware/idempotency.ts`, `middleware/auth.ts`) use these models.
 
-**A replica set is required.** Account deletion and password changes use transactions. `/ready` reports not-ready on a standalone Mongo. Run one locally with `npm run mongo:local`.
 
 ---
 
@@ -48,7 +58,7 @@ Everything about MongoDB: one connection, the schemas, and the migrations. Only 
   - **New field:** add it to the schema. Without that, writes containing it throw. Existing documents read it as its `default`.
   - **New or changed index:** declaring it in the schema is not enough. Add a migration (see below), or it never exists on existing databases.
   - **New collection:** add a schema and a `model(...)` line in `createModels`, plus a migration to create its indexes. If it holds per-user data, add it to `deleteAccount` in `modules/auth/repository.ts`, or account deletion leaves it behind.
-  - **Changing a TTL** (for example keeping finished jobs longer): the TTL index itself has `expireAfterSeconds: 0`; the lifetime is the `expiresAt` value that code writes. Change the timings in `shared/app.config.ts` instead.
+  - **Changing a TTL** (for example keeping finished jobs longer): the TTL index itself has `expireAfterSeconds: 0`; the lifetime is the `expiresAt` value that code writes. Change the timings in `backend/src/modules/jobs/policy.ts` instead.
 
 ### `migrations.ts`
 - **What it is:** an ordered list of `{ id, up(models) }`. `migrate()` runs, once each, the entries whose id isn't yet in the `migrations` collection. It runs at every startup after connecting.
@@ -59,3 +69,7 @@ Everything about MongoDB: one connection, the schemas, and the migrations. Only 
   - **Adding an index or reshaping data:** **append** a new entry, for example `002_add_x_index`, whose `up` calls `models.X.createIndexes()` or runs the data change.
   - **Never edit or reorder an applied migration.** Databases that already ran it skip it, so the change would only reach new databases.
   - **A failing migration** stops `started` from resolving. The server retries every 2 s, `/ready` stays false, and the job worker never starts, because `main.ts` starts it after `started`. Requests may still be served, because the connection itself is open. Make `up` idempotent, so a retry after a partial run is safe.
+
+## Database connection
+
+Set `MONGO_URI` to your Atlas connection string and `MONGO_DB` to the database name. A replica set is required for account-deletion transactions and readiness. There is no bundled local Mongo process or localhost fallback.

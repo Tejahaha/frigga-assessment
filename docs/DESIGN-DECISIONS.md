@@ -1,5 +1,22 @@
 # Design decisions
 
+## Independent frontend and backend applications (12 December 2026)
+
+The project owner requested isolated folders with their own npm run dev. Each folder now has its own manifest, lockfile, dependencies, TypeScript/lint configuration, environment and output. The root workspace and combined server are removed. The backend serves API routes only. The frontend keeps local API contracts and browser helpers; cross-folder source imports are removed. This supersedes the earlier decision to import backend policy directly from the browser. Backend validation remains authoritative.
+
+Vite proxies relative /api requests in development and preview. Production static hosting must provide the same reverse proxy and app-route fallback. The public API origin matches the frontend origin, preserving cookie and OAuth popup behavior without exposing server credentials. Backend watch mode uses the existing TypeScript compiler and Node watcher; no new development dependency was added.
+
+## Atlas setup and removal of test tooling (12 December 2026)
+
+The project owner chose Atlas and removed the bundled scripts, tests and fixtures, including frontend test helpers. MONGO_URI is now required instead of defaulting to localhost. npm run verify and CI perform static checks and the build only. Runtime application modules, CSV rules and the downloadable product demo remain. No Atlas data migration or deletion is involved.
+
+## Backend ownership and readability (12 December 2026)
+
+Policy and request schemas now live in the backend folders that own their behavior. The root shared/ files and appConfig wrapper are removed. The ownership map is in backend/README.md; each owning folder has an input/output/expected-behavior table. The frontend imports the same browser-safe policy and Zod definitions. These modules must not import process settings, server services, Node APIs or secrets. Deployment settings remain server-only in backend/src/config.ts.
+
+This follows the request to make the backend readable in file order: explicit branches, descriptive HTTP names, consistent formatting, file contracts and local documentation. It preserves request/response behavior and keeps one definition per rule. Rejected: copying schemas into the frontend or adding another central wrapper, because either makes ownership harder to follow.
+
+
 Each entry gives the choice, why it fits an app of this size (one Node process, one MongoDB replica set, a few users, files of 1 MiB or less), what was rejected, and when to change it.
 
 ## Architecture
@@ -26,7 +43,7 @@ Each entry gives the choice, why it fits an app of this size (one Node process, 
 - **Change when.** A breaking change to the shape is needed. Add `/api/v2`; never mutate v1.
 
 ### Shared Zod schemas
-- **Choice.** Request schemas live in `shared/schemas.ts` and are all `.strict()`. They are used by the server's `validate` middleware and by the pages' inline validation. OpenAPI is generated from them with `z.toJSONSchema`. The CSV result components stay hand-written in `backend/openapi.components.yaml`.
+- **Choice.** Request schemas live in the owning feature's `schemas.ts` and are all `.strict()`. They are used by the server's `validate` middleware and by the pages' inline validation. OpenAPI is generated from them with `z.toJSONSchema`. The CSV result components stay hand-written in `backend/openapi.components.yaml`.
 - **Why.** One definition, three uses, no drift. Strict objects reject unknown keys, so `{ role: "admin" }` is refused.
 - **Rejected.** `zod-to-openapi` or `express-zod-api`: new dependencies for what `z.toJSONSchema` (built into Zod 4) already does.
 - **Change when.** The generated spec needs features Zod's JSON Schema output lacks, such as discriminator mappings.
@@ -68,7 +85,7 @@ Each entry gives the choice, why it fits an app of this size (one Node process, 
 
 ### Account flows
 - **Signup.** Signup always answers 202 "Check your email", whether or not the address exists, so it cannot be used to enumerate accounts. It never signs the user in.
-- **Passwords.** At least 10 characters plus a list of common passwords (`shared/schemas.ts`). There are no composition rules (NIST SP 800-63B).
+- **Passwords.** At least 10 characters plus a list of common passwords (`backend/src/modules/auth/schemas.ts`). There are no composition rules (NIST SP 800-63B).
 - **Email verification.** A 24-hour, single-use token, stored as a hash. Unverified accounts can check CSVs but cannot connect Google Sheets or send email (403 `EMAIL_NOT_VERIFIED`).
 - **Forgot password.** A generic 202 response and a 30-minute single-use token. A reset ends every session.
 - **Change password.** Needs the current password. It ends other sessions and returns a fresh session for this device.
@@ -135,11 +152,10 @@ Each entry gives the choice, why it fits an app of this size (one Node process, 
 
 ## Persistence
 
-### Mongoose, single-node replica set, migrations
+### Mongoose, Atlas and migrations
 - **Choice.** Mongoose models declare every index and TTL.
   - A replica set is required: transactions (account deletion) need one, and `/ready` reports 503 without one.
-  - Locally, `npm run mongo:local` runs a persistent single-node `rs0`. Tests use `MongoMemoryReplSet` and dedicated `csv_preflight_test_*` databases, never mocks.
-  - Development can also point `MONGO_URI` at Atlas (`mongodb+srv://`); no code changes. Connection timeouts stay at 1.5 s because a slow first connection is retried every 2 s, and longer ones would delay the 503 during an outage. Raise them if `/ready` proves unreliable.
+  - `MONGO_URI` is required and points to Atlas (`mongodb+srv://`). Connection timeouts stay at 1.5 s because a slow first connection is retried every 2 s, and longer ones would delay the 503 during an outage. Raise them if `/ready` proves unreliable.
   - Migrations are an ordered list with applied ids recorded in a `migrations` collection, run once at startup.
 - **Rejected.** The raw driver plus hand-written validation: Mongoose was chosen by the project owner. migrate-mongo: a dependency for one migration.
 - **Change when.** Migrations need rollbacks or run across services. Adopt migrate-mongo then.
@@ -167,12 +183,12 @@ Every response is `Cache-Control: no-store`. The data is per-user, small and cha
 
 ## Storage
 
-- **Choice.** Temporary files on the app's disk, under a named volume in Docker.
+- **Choice.** Temporary files on the app's disk.
 - **Change when.** There is more than one instance, or an ephemeral filesystem. Move them to S3 (or UploadThing) with server-side encryption, keeping the same seal/open interface.
 
 ## Operations
 
-- **Health.** `/health` is liveness: the process is up. `/ready` is readiness: Mongo is connected, migrations are applied, and the deployment is a replica set. The Docker `HEALTHCHECK` uses `/health`.
+- **Health.** `/health` is liveness: the process is up. `/ready` is readiness: Mongo is connected, migrations are applied, and the deployment is a replica set.
 - **Sentry.** The backend and frontend are enabled only by `SENTRY_DSN` and `SENTRY_FRONTEND_DSN`. The scrubbers drop request bodies, cookies, headers, query strings and user details beyond the id. Only 500s are reported, tagged with the requestId.
 - **Logs.** stdout JSON. **Upgrade:** ship to BetterStack or Grafana Loki when hosted.
 - **API docs.** `npm run openapi` writes `backend/openapi.json` and the Postman collection and environment in `docs/postman/`. Development serves `/openapi.json` and Scalar at `/docs`, loaded from its CDN with its own CSP on that page only, so it is not an npm dependency.
@@ -196,7 +212,7 @@ Every response is `Cache-Control: no-store`. The data is per-user, small and cha
 ### Reading messy files instead of refusing them
 
 - **Choice.** `backend/core/src/read.ts` reads what it safely can and says what it did:
-  - **Other delimiters.** If the first line has no comma but has semicolons, tabs or pipes, the file is read with that character. A notice names it; the cleaned CSV uses commas. The original download is still byte-exact.
+  - **Other delimiters.** Separators are counted outside quoted fields in the first logical header record. Semicolons, tabs or pipes are detected when there is no actual comma separator. A notice names it; the cleaned CSV uses commas. The original download is still byte-exact.
   - **Stray quotes.** A quote in the middle of a value (`Al"ice`) is kept as a character, with a notice naming the line.
   - **Everything else is refused with its cause.** An unclosed quote names the line where it opens; 0-byte, blank-lines-only and header-only files each get their own message. A row with the wrong number of values names the missing columns or the extra values, measured against the header.
 - **Why.** People come here to clean files; refusing a file for something we can read safely sends them away with a vague error.
@@ -247,13 +263,10 @@ Every response is `Cache-Control: no-store`. The data is per-user, small and cha
 
 ## Delivery
 
-- **Docker.**
-  - **Image.** A multi-stage build: dev dependencies for the build stage, production dependencies only at runtime, running as the `node` user, with a `HEALTHCHECK`.
-  - **Compose.** It runs the app, `mongo:7.0.24` as a single-node replica set initialised by its own healthcheck, and Mailpit to catch email. The two key defaults in compose are public placeholders for local use only.
-- **CI (GitHub Actions on push/PR).** Install, lint, typecheck, unit and frontend tests, build, integration tests against a real replica set, `npm audit --audit-level=high`, and the browser suites.
+- **CI (GitHub Actions on push/PR).** Install, lint, typecheck, backend formatting check, build and dependency audit.
 - **Hosting: Render and MongoDB Atlas.**
   - **Atlas.** Create an M0+ cluster; Atlas clusters are replica sets. Add a database user and allow Render's egress IPs. Set `MONGO_URI` to the `mongodb+srv://` string.
-  - **Render.** Create a Docker web service from this repo, with health check path `/ready`.
+  - **Render.** Create a Node web service with root directory backend/ and build command `npm ci --include=dev && npm run build`, start command `npm start` and health check path `/ready`.
   - **Render environment.** `NODE_ENV=production`, `APP_ORIGIN=https://<service>.onrender.com`, `TRUST_PROXY=1`, `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `SMTP_URL`, `EMAIL_FROM`, and the optional Google and Sentry keys.
   - **Google.** Register the three redirect URIs from `.env.example` on the OAuth clients.
   - One instance only, until rate limits and job files move to Redis and S3.

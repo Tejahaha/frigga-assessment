@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Summary } from "../../../../backend/core/src/index.js";
+import type { Summary } from "../../shared/csv/types.js";
 import { listChecks } from "./api.js";
 
 /** Owns history loading and its independent failure state for the checker page. */

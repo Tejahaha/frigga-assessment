@@ -1,5 +1,22 @@
 # backend/src/middleware/
 
+## Files at a glance
+
+Each source file starts with its input, output and expected-behavior notes. The same boundaries are summarized here so you can choose what to read first.
+
+| File | Takes | Returns or produces | Expected behavior |
+| --- | --- | --- | --- |
+| [auth.ts](auth.ts) | Settings/models, then the request token and current account record. | The current user in response locals, or an authentication/verification error. | Check token version against Mongo; never trust a decoded token by itself. |
+| [errors.ts](errors.ts) | An error or success value, response and logger. | Success JSON or a safe status/code/message/request-id error response. | Hide unexpected error details; include retry timing for rate limits. |
+| [http.ts](http.ts) | Settings/logger, then each HTTP request and response. | Request ids, logs, security headers, CORS and origin decisions. | Only the configured frontend origin may perform state-changing requests. |
+| [idempotency.ts](idempotency.ts) | Models/logger, then account, Idempotency-Key, request fields and file bytes. | A claimed resource id, a replayed response or a conflict/validation error. | Reuse only a matching request; store a request hash instead of uploaded values. |
+| [rateLimit.policy.ts](rateLimit.policy.ts) | No runtime input. | Frozen rateLimitPolicy values. | Every limiter reads its defaults here instead of keeping another copy. |
+| [rateLimit.ts](rateLimit.ts) | Limiter settings, logger and the request identity. | Fixed-window middleware or token-bucket wait times. | Counters are per process; a rejected request receives retry guidance. |
+| [schemas.ts](schemas.ts) | Untrusted record ids or idempotency keys through Zod parse/safeParse. | Validated identifiers, or Zod issues. | Reject unknown object fields and malformed identifiers. |
+| [upload.ts](upload.ts) | The number of allowed form fields, then an HTTP upload. | The CSV buffer and fields on the request, or a safe upload error. | Enforce byte, file and field limits before feature code runs. |
+| [validate.ts](validate.ts) | Zod schemas for body/query/params, then an HTTP request. | Parsed values in res.locals.input, or a field-level validation error. | Only validated values should reach controllers. |
+
+
 Express middleware. Each file does one job in the request pipeline. Where each one runs is decided in `src/app.ts` (global) and in each `modules/*/routes.ts` (per route):
 
 ```
@@ -43,7 +60,7 @@ Order matters. Rate limits run before the body is parsed, so refused uploads are
 - **What it is:**
   - `windowLimit`: an express-rate-limit fixed window, keyed by user id when signed in, otherwise by IP. It answers `429` with `Retry-After`.
   - `TokenBucket` and `bucketLimit`: burst N, then one token per refill interval. Used for uploads and email.
-- **Maintains:** the limits in `shared/app.config.ts` → `rateLimits`:
+- **Maintains:** the limits in `backend/core/src/csv.policy.ts` → `rateLimits`:
   - API: 100 per minute.
   - Failed auth attempts: 20 per 5 min per IP.
   - Refresh: 30 per 15 min.
@@ -51,22 +68,22 @@ Order matters. Rate limits run before the body is parsed, so refused uploads are
   - Email: a burst of 5, then 1 every 30 s.
 - **When changed:** how quickly users hit "Too many requests".
 - **Likely changes:**
-  - **Tuning a limit:** edit `shared/app.config.ts`. `UPLOAD_BURST` in `.env` overrides only the upload burst.
-  - **Running more than one server instance:** counters live in process memory (see the `ponytail:` comment). Each instance counts separately, and counters reset on restart. Move to a shared store (Redis) at that point.
+  - **Tuning a limit:** edit `backend/src/middleware/rateLimit.policy.ts`. `UPLOAD_BURST` in `.env` overrides only the upload burst.
+  - **Running more than one server instance:** counters live in process memory (see the `Design note:` comment). Each instance counts separately, and counters reset on restart. Move to a shared store (Redis) at that point.
 
 ### `upload.ts`
-- **What it is:** `upload(fields, required)`: multer with memory storage. It accepts one CSV file in the `file` field plus up to `fields` text fields. The size cap comes from `LIMITS.bytes` (1 MiB from `shared/app.config.ts`). Over-limit uploads get `413 LIMIT_FILE_SIZE`. Before answering, the rest of the body is drained, so the browser sees the 413 and not a connection reset.
+- **What it is:** `upload(fields, required)`: multer with memory storage. It accepts one CSV file in the `file` field plus up to `fields` text fields. The size cap comes from `LIMITS.bytes` (1 MiB from `backend/core/src/csv.policy.ts`). Over-limit uploads get `413 LIMIT_FILE_SIZE`. Before answering, the rest of the body is drained, so the browser sees the 413 and not a connection reset.
 - **Maintains:** uploaded files never touch disk or a public folder. The filename is ignored; the content is what gets checked.
 - **When changed:** every upload route (checks, preview, evaluate, imports).
 - **Likely changes:**
-  - **Raising the file size limit:** edit `csv.maxFileBytes` in `shared/app.config.ts`. That also changes the browser's picker check, the parser limit and memory per request (files are held in RAM).
+  - **Raising the file size limit:** edit `csvPolicy.maxFileBytes` in `backend/core/src/csv.policy.ts`. That also changes the browser's picker check, the parser limit and memory per request (files are held in RAM).
   - **Accepting a new text field on a route:** raise that route's `upload(n)` count, and validate the field (`validate` or the service's parser).
 
 ### `validate.ts`
-- **What it is:** `validate({ body, query, params })` runs Zod schemas from `shared/schemas.ts`. Parsed values go to `res.locals.input`. The first problem becomes a `400 VALIDATION` error with a per-field list.
+- **What it is:** `validate({ body, query, params })` runs Zod schemas from the owning feature's `schemas.ts`. Parsed values go to `res.locals.input`. The first problem becomes a `400 VALIDATION` error with a per-field list.
 - **Maintains:** every JSON body and query is checked at the trust boundary. The schemas are strict, so unknown fields fail.
 - **When changed:** all validated routes.
-- **Likely change:** **a new field in a request.** Change the schema in `shared/schemas.ts`. The frontend form uses the same schema, so both sides agree. Then regenerate the spec with `npm run openapi`.
+- **Likely change:** **a new field in a request.** Change the schema in the owning feature's `schemas.ts`. The frontend form uses the same schema, so both sides agree. Then regenerate the spec with `npm run openapi`.
 
 ### `idempotency.ts`
 - **What it is:** `idempotent(models, logger)`. It requires an `Idempotency-Key` UUID header and claims `(userId, key)` atomically in `idempotencyKeys`.

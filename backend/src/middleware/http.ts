@@ -1,3 +1,10 @@
+/**
+ * Attach request metadata and enforce browser HTTP protections.
+ *
+ * Takes: Settings/logger, then each HTTP request and response.
+ * Returns: Request ids, logs, security headers, CORS and origin decisions.
+ * Expected: Only the configured frontend origin may perform state-changing requests.
+ */
 // Request plumbing in spec order: request id -> pino-http -> helmet -> CORS -> Origin check.
 import { randomBytes, randomUUID } from "node:crypto";
 import type express from "express";
@@ -25,14 +32,17 @@ export function httpLogger(logger: Logger): express.RequestHandler {
     genReqId: (_req, res) => (res as express.Response).locals.requestId,
     customProps: (req, res) => ({
       requestId: (res as express.Response).locals.requestId,
-      route: (req as express.Request).route?.path ? `${(req as express.Request).baseUrl}${(req as express.Request).route.path}` : "unmatched",
+      route: (req as express.Request).route?.path
+        ? `${(req as express.Request).baseUrl}${(req as express.Request).route.path}`
+        : "unmatched",
       userId: (res as express.Response).locals.user?.id,
     }),
     serializers: {
       req: (req) => ({ method: req.method, path: String(req.url).split("?")[0] }),
       res: (res) => ({ statusCode: res.statusCode }),
     },
-    customLogLevel: (_req, res, error) => (error || res.statusCode >= 500 ? "error" : res.statusCode >= 400 ? "warn" : "info"),
+    customLogLevel: (_req, res, error) =>
+      error || res.statusCode >= 500 ? "error" : res.statusCode >= 400 ? "warn" : "info",
     customSuccessMessage: () => "request completed",
     customErrorMessage: () => "request failed",
     customAttributeKeys: { responseTime: "durationMs" },
@@ -41,13 +51,18 @@ export function httpLogger(logger: Logger): express.RequestHandler {
 }
 
 export function securityHeaders(settings: Settings): express.RequestHandler {
-  const sentry = [settings.sentryDsn, settings.sentryFrontendDsn].filter(Boolean).map((dsn) => new URL(dsn!).origin);
+  const sentry = [settings.sentryDsn, settings.sentryFrontendDsn]
+    .filter(Boolean)
+    .map((dsn) => new URL(dsn!).origin);
   return helmet({
     contentSecurityPolicy: {
       useDefaults: false,
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", (_req, res) => `'nonce-${(res as express.Response).locals.cspNonce}'`],
+        scriptSrc: [
+          "'self'",
+          (_req, res) => `'nonce-${(res as express.Response).locals.cspNonce}'`,
+        ],
         // React and motion set style attributes; no stylesheet is injected from elsewhere.
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: ["'self'", "data:", "blob:"],
@@ -89,7 +104,9 @@ export function cors(settings: Settings): express.RequestHandler {
 /** CSRF defence with the SameSite=Strict cookie: state-changing requests must come from the frontend origin. */
 export function originCheck(settings: Settings, logger: Logger): express.RequestHandler {
   return (req, res, next) => {
-    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+    if (["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+      return next();
+    }
     let origin = req.get("origin");
     if (!origin) {
       try {
@@ -98,8 +115,13 @@ export function originCheck(settings: Settings, logger: Logger): express.Request
         origin = undefined;
       }
     }
-    if (origin === settings.frontendOrigin) return next();
-    logger.warn({ event: "origin_rejected", requestId: res.locals.requestId, path: req.path }, "origin rejected");
+    if (origin === settings.frontendOrigin) {
+      return next();
+    }
+    logger.warn(
+      { event: "origin_rejected", requestId: res.locals.requestId, path: req.path },
+      "origin rejected",
+    );
     next(new ForbiddenError("This action must start in AnyCSV.", "ORIGIN"));
   };
 }

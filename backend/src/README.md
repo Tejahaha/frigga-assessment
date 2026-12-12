@@ -1,5 +1,17 @@
 # backend/src/
 
+## Files at a glance
+
+Each source file starts with its input, output and expected-behavior notes. The same boundaries are summarized here so you can choose what to read first.
+
+| File | Takes | Returns or produces | Expected behavior |
+| --- | --- | --- | --- |
+| [app.ts](app.ts) | Settings, database, logger and optional test hooks. | The Express app, worker and feature service instances. | Mount security checks before feature routes and error handling last. |
+| [config.ts](config.ts) | An environment object and an optional warning callback. | A frozen Settings object, or an error naming the invalid keys. | Generate temporary secrets only outside production; never print secret values. |
+| [main.ts](main.ts) | Validated process environment and process shutdown/error signals. | A listening HTTP server, database connection and background worker. | Start the worker after migrations; close resources on shutdown. |
+| [routes.ts](routes.ts) | No runtime input. | A frozen apiRoutes map. | Use these paths for requests, route registration and OAuth callbacks. |
+
+
 The HTTP server. These files start the process, read settings, and wire every feature together. The subfolders hold the parts:
 
 | Folder | Role |
@@ -10,7 +22,7 @@ The HTTP server. These files start the process, read settings, and wire every fe
 | `modules/` | One folder per feature (routes → controller → service → repository): [modules/README.md](modules/README.md) |
 | `services/` | Outgoing side effects not tied to one feature (email) |
 
-Compiled output goes to `dist/backend/src/` (`npm run build`), and `npm start` runs `dist/backend/src/main.js`.
+Compiled output goes to `dist/src/` (`npm run build`), and `npm start` runs `dist/src/main.js`.
 
 ---
 
@@ -30,13 +42,13 @@ Compiled output goes to `dist/backend/src/` (`npm run build`), and `npm start` r
 - **When changed:** startup and shutdown behaviour of every deployment.
 - **Likely changes:**
   - **Raising `requestTimeout`:** needed only if a synchronous request truly takes longer than 30 s. Slow work belongs in a job instead.
-  - **The 15 s force-exit:** keep it below your platform's kill timeout (Docker sends SIGKILL after 10 s by default; set `stop_grace_period` if you raise this).
+  - **The 15 s force-exit:** keep it below your platform's kill timeout (the time between its SIGTERM and SIGKILL).
 
 ### `app.ts`
 - **What it is:** the composition root. `createApp(deps)` builds every service from `Settings`, then mounts:
   1. the middleware chain, in order: requestId → pino-http → helmet → CORS → `/health` and `/ready` → (development only) `/docs`;
   2. the `/api/v1` router: Origin check → identify user → API rate limit → feature routes → 404;
-  3. the built frontend from `frontend/dist`, with `index.html` for every other path;
+  3. a JSON 404 for unmatched paths;
   4. the error handler.
 - **Maintains:**
   - Middleware order. Security checks run before any feature code.
@@ -46,20 +58,19 @@ Compiled output goes to `dist/backend/src/` (`npm run build`), and `npm start` r
 - **When changed:** every request. Reordering middleware can open security holes. For example, moving `originCheck` after a route lets cross-site POSTs through.
 - **Likely changes:**
   - **A new feature module:** build its service here and `api.use(...)` its router before `api.use(notFound)`.
-  - **Serving the frontend from elsewhere** (a CDN): remove the `express.static` and catch-all lines and set `FRONTEND_ORIGIN` so CORS allows it.
+  - **Serving the frontend:** use a separate static host; keep the public API proxy and frontend origin configured together.
   - **Exposing `/docs` in production:** remove the `development` check. That publishes the API reference, which loads from a CDN.
 
 ### `config.ts`
 - **What it is:** **the only file that reads `process.env`.** A Zod schema validates every variable. The result is a frozen `Settings` object that is passed everywhere else. Errors name the bad keys, never their values.
 - **Maintains:**
-  - **Production requirements:** `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `APP_ORIGIN` and `SMTP_URL` must be set.
+  - **Required connection:** `MONGO_URI` must be set to the Atlas connection string. **Production also requires:** `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `APP_ORIGIN` and `SMTP_URL`.
   - **Development fallback:** missing secrets are generated for that run, with a warning. Sessions and Google links then end at restart.
   - **Feature switches:**
     - Google sign-in needs `GOOGLE_LOGIN_ENABLED=true` plus the Sheets client id and secret.
     - Gmail needs `GMAIL_SEND_ENABLED=true` plus its own client.
   - **Test stub:** `GOOGLE_TEST_STUB_ORIGIN` (test only) swaps every Google URL for a local stub.
   - **Fixed values:** `scryptCost` is 2^17, and `uploadDir` is `.runtime/uploads`.
-- **When changed:** what the server accepts at startup. `tests/unit/config.test.ts` covers every rule.
 - **Likely changes and their effects:**
 
   | Change | Effect |

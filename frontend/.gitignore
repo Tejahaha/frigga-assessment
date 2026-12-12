@@ -1,0 +1,27 @@
+# Local configuration
+.env
+.env.*
+!.env.example
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+client_secret_*.json
+credentials*.json
+service-account*.json
+
+# Dependencies and generated output
+node_modules/
+dist/
+build/
+coverage/
+.cache/
+*.tsbuildinfo
+*.log
+
+# Generated CSV downloads at the app root; public/checks/demo.csv is product content
+/anycsv-*.csv
+/passing*.csv
+/rejected*.csv
+/demo-download.csv

@@ -1,58 +1,173 @@
+/**
+ * Generate API reference and Postman files.
+ *
+ * Takes: The OpenAPI document and repository output paths.
+ * Returns: backend/openapi.json and docs/postman files on disk.
+ * Expected: Run through npm run openapi; generated files are not hand-edited.
+ */
 // `npm run openapi`: writes the generated spec, and a Postman collection + environment built from it.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { loadOpenApi } from "./openapi.js";
 
-type Operation = { summary: string; tags: string[]; security?: object[]; parameters?: { name: string; in: string }[]; requestBody?: { content: Record<string, { schema?: { properties?: Record<string, unknown> } }> } };
-const spec = (await loadOpenApi()) as { paths: Record<string, Record<string, Operation>> };
-writeFileSync("backend/openapi.json", JSON.stringify(spec, null, 2) + "\n");
+type Operation = {
+  summary: string;
+  tags: string[];
+  security?: object[];
+  parameters?: {
+    name: string;
+    in: string;
+  }[];
+  requestBody?: {
+    content: Record<
+      string,
+      {
+        schema?: {
+          properties?: Record<string, unknown>;
+        };
+      }
+    >;
+  };
+};
 
+const spec = (await loadOpenApi()) as {
+  paths: Record<string, Record<string, Operation>>;
+};
+writeFileSync("openapi.json", JSON.stringify(spec, null, 2) + "\n");
 const examples: Record<string, unknown> = {
-  email: "{{email}}", password: "{{password}}", currentPassword: "{{password}}", newPassword: "{{newPassword}}",
-  token: "{{emailToken}}", sender: "{{email}}", to: "someone@example.test", subject: "Hello", body: "Message text",
+  email: "{{email}}",
+  password: "{{password}}",
+  currentPassword: "{{password}}",
+  newPassword: "{{newPassword}}",
+  token: "{{emailToken}}",
+  sender: "{{email}}",
+  to: "someone@example.test",
+  subject: "Hello",
+  body: "Message text",
 };
 const folders = new Map<string, object[]>();
-for (const [path, methods] of Object.entries(spec.paths))
+for (const [path, methods] of Object.entries(spec.paths)) {
   for (const [method, op] of Object.entries(methods)) {
-    const headers = [{ key: "Origin", value: "{{baseUrl}}" }];
-    if (op.parameters?.some((p) => p.name === "Idempotency-Key")) headers.push({ key: "Idempotency-Key", value: "{{$guid}}" });
+    const headers = [{ key: "Origin", value: "{{frontendOrigin}}" }];
+    if (op.parameters?.some((p) => p.name === "Idempotency-Key")) {
+      headers.push({ key: "Idempotency-Key", value: "{{$guid}}" });
+    }
     const json = op.requestBody?.content["application/json"];
     const multipart = op.requestBody?.content["multipart/form-data"];
-    if (json) headers.push({ key: "Content-Type", value: "application/json" });
+    if (json) {
+      headers.push({ key: "Content-Type", value: "application/json" });
+    }
     const item = {
       name: op.summary,
       request: {
         method: method.toUpperCase(),
         header: headers,
-        url: { raw: `{{baseUrl}}${path.replace("{id}", "{{jobId}}")}`, host: ["{{baseUrl}}"], path: path.replace("{id}", "{{jobId}}").split("/").filter(Boolean) },
+        url: {
+          raw: `{{baseUrl}}${path.replace("{id}", "{{jobId}}")}`,
+          host: ["{{baseUrl}}"],
+          path: path.replace("{id}", "{{jobId}}").split("/").filter(Boolean),
+        },
         ...(op.security?.length ? {} : { auth: { type: "noauth" } }),
-        ...(json ? { body: { mode: "raw", raw: JSON.stringify(Object.fromEntries(Object.keys(json.schema?.properties ?? {}).map((k) => [k, examples[k] ?? ""])), null, 2) } } : {}),
-        ...(multipart ? { body: { mode: "formdata", formdata: [{ key: "file", type: "file", src: "backend/fixtures/demo.csv" }] } } : {}),
+        ...(json
+          ? {
+              body: {
+                mode: "raw",
+                raw: JSON.stringify(
+                  Object.fromEntries(
+                    Object.keys(json.schema?.properties ?? {}).map((k) => [k, examples[k] ?? ""]),
+                  ),
+                  null,
+                  2,
+                ),
+              },
+            }
+          : {}),
+        ...(multipart
+          ? {
+              body: {
+                mode: "formdata",
+                formdata: [{ key: "file", type: "file", src: "" }],
+              },
+            }
+          : {}),
       },
       // Sign-in and refresh answers carry the access token: keep it for the other requests.
       ...(/\/auth\/(login|refresh|change-password)$/.test(path)
-        ? { event: [{ listen: "test", script: { type: "text/javascript", exec: ["const d = pm.response.json().data;", "if (d && d.accessToken) pm.collectionVariables.set('accessToken', d.accessToken);"] } }] }
+        ? {
+            event: [
+              {
+                listen: "test",
+                script: {
+                  type: "text/javascript",
+                  exec: [
+                    "const d = pm.response.json().data;",
+                    "if (d && d.accessToken) pm.collectionVariables.set('accessToken', d.accessToken);",
+                  ],
+                },
+              },
+            ],
+          }
         : /\/(checks\/evaluate|imports)$/.test(path)
-          ? { event: [{ listen: "test", script: { type: "text/javascript", exec: ["const d = pm.response.json().data;", "if (d && d.jobId) pm.collectionVariables.set('jobId', d.jobId);"] } }] }
+          ? {
+              event: [
+                {
+                  listen: "test",
+                  script: {
+                    type: "text/javascript",
+                    exec: [
+                      "const d = pm.response.json().data;",
+                      "if (d && d.jobId) pm.collectionVariables.set('jobId', d.jobId);",
+                    ],
+                  },
+                },
+              ],
+            }
           : {}),
     };
     const tag = op.tags[0];
     folders.set(tag, [...(folders.get(tag) ?? []), item]);
   }
+}
 mkdirSync("docs/postman", { recursive: true });
-writeFileSync("docs/postman/anycsv.postman_collection.json", JSON.stringify({
-  info: { name: "AnyCSV API v1", schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json", description: "Generated by `npm run openapi`. Sign in first: Login stores accessToken; the refresh cookie is kept by Postman's cookie jar." },
-  auth: { type: "bearer", bearer: [{ key: "token", value: "{{accessToken}}", type: "string" }] },
-  variable: [{ key: "accessToken", value: "" }, { key: "jobId", value: "" }],
-  item: [...folders].map(([name, item]) => ({ name, item })),
-}, null, 2) + "\n");
-writeFileSync("docs/postman/local.postman_environment.json", JSON.stringify({
-  name: "AnyCSV local",
-  values: [
-    { key: "baseUrl", value: "http://127.0.0.1:3000", enabled: true },
-    { key: "email", value: "you@example.test", enabled: true },
-    { key: "password", value: "", type: "secret", enabled: true },
-    { key: "newPassword", value: "", type: "secret", enabled: true },
-    { key: "emailToken", value: "", enabled: true },
-  ],
-}, null, 2) + "\n");
-console.log("Wrote backend/openapi.json and docs/postman/");
+writeFileSync(
+  "docs/postman/anycsv.postman_collection.json",
+  JSON.stringify(
+    {
+      info: {
+        name: "AnyCSV API v1",
+        schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+        description:
+          "Generated by `npm run openapi`. Sign in first: Login stores accessToken; the refresh cookie is kept by Postman's cookie jar.",
+      },
+      auth: {
+        type: "bearer",
+        bearer: [{ key: "token", value: "{{accessToken}}", type: "string" }],
+      },
+      variable: [
+        { key: "accessToken", value: "" },
+        { key: "jobId", value: "" },
+      ],
+      item: [...folders].map(([name, item]) => ({ name, item })),
+    },
+    null,
+    2,
+  ) + "\n",
+);
+writeFileSync(
+  "docs/postman/local.postman_environment.json",
+  JSON.stringify(
+    {
+      name: "AnyCSV local",
+      values: [
+        { key: "baseUrl", value: "http://127.0.0.1:3000", enabled: true },
+        { key: "frontendOrigin", value: "http://127.0.0.1:5173", enabled: true },
+        { key: "email", value: "you@example.test", enabled: true },
+        { key: "password", value: "", type: "secret", enabled: true },
+        { key: "newPassword", value: "", type: "secret", enabled: true },
+        { key: "emailToken", value: "", enabled: true },
+      ],
+    },
+    null,
+    2,
+  ) + "\n",
+);
+console.log("Wrote openapi.json and docs/postman/");

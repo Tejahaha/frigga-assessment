@@ -1,0 +1,28 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.env
+*.pem
+*.key
+client_secret_*.json
+credentials*.json
+service-account*.json
+*.p12
+*.pfx
+
+# Dependencies and generated output
+node_modules/
+dist/
+build/
+coverage/
+.cache/
+.runtime/
+*.tsbuildinfo
+*.log
+
+# Generated CSV downloads (keep local; not application source)
+/anycsv-*.csv
+/passing*.csv
+/rejected*.csv
+/demo-download.csv

@@ -1,15 +1,13 @@
 # backend/core/
 
-The CSV rules engine. **Pure functions only**: no database, no network, no files. It takes bytes and settings and returns results. The API (`backend/src`) calls it, and the browser test scripts import the compiled version to compute expected results.
+The CSV rules engine. **Pure functions only**: no database, no network, no files. It takes bytes and settings and returns results. The API (`backend/src`) and browser call these same rules to keep previews, downloads and imports consistent.
 
 Because it is pure, a change here changes every place a CSV is judged: the first check, every recheck and preview, the cleaned download, the Google Sheets import and the model comparison. Those all run the same functions on the same working copy, so they stay in agreement.
 
 **Before changing anything here:**
 - Read the change rules in `AGENTS.md`: original downloads stay byte-exact; cleaned downloads keep header and row order.
-- Run `npm run test:unit` (`backend/tests/unit/core.test.ts`).
-- If counts on the demo file change, see `backend/fixtures/README.md`.
 
-Most tunable numbers (limits, inference thresholds, header words, email pattern, evaluation settings) are **not** in this folder. They live in `shared/app.config.ts` under `csv` and `evaluation`.
+CSV limits, inference rules and messages live here in `src/csv.policy.ts`. Model-comparison bounds live in `src/evaluation.policy.ts`. Both define server policy; the frontend keeps its own compatible display limits.
 
 ## Pipeline
 
@@ -47,14 +45,14 @@ bytes ─► read.ts      decode UTF-8, pick delimiter, parse quotes   (refuse w
   - `pickDelimiter` detects `;`, tab or `|` when the file isn't comma-separated.
   - `parseText` keeps a stray quote inside a value and refuses unclosed quotes, naming the line.
   - `explainTooShort` turns an empty, blank-only or header-only file into a plain message.
-- **Maintains:** whole-file errors (`422`) with the line number and cause. Their texts come from `appConfig.messages`. It also produces the "notices" for things it repaired on the user's behalf.
+- **Maintains:** whole-file errors (`422`) with the line number and cause. Their texts come from `csvMessages`. It also produces the "notices" for things it repaired on the user's behalf.
 - **When changed:** which files are accepted at all.
 - **Likely changes:**
   - **Supporting another delimiter:** add it to `pickDelimiter`.
     - **Effect:** files using it are read instead of refused, and the cleaned CSV still uses commas.
   - **Accepting another encoding:** this changes `decodeUtf8`.
     - **Effect:** non-UTF-8 files stop being refused. Original-download byte equality still holds, because the original bytes are never re-encoded.
-  - **Rewording an error:** edit `shared/app.config.ts` → `messages`, not this file. Most tests match on error **codes**; a few also check the text.
+  - **Rewording an error:** edit `backend/core/src/csv.policy.ts` → `messages`, not this file. Most tests match on error **codes**; a few also check the text.
 
 ### `src/columns.ts`
 - **What it is:** column typing and per-cell matching.
@@ -69,7 +67,7 @@ bytes ─► read.ts      decode UTF-8, pick delimiter, parse quotes   (refuse w
   - Cells are compared trimmed and never rewritten.
 - **When changed:** which cells raise `TYPE_CONFLICT`, and the column panel in the UI.
 - **Likely changes:**
-  - **Inference thresholds or header words:** edit `shared/app.config.ts` → `csv.inference`, `textHeaderWords` or `typedHeaderWords`.
+  - **Inference thresholds or header words:** edit `backend/core/src/csv.policy.ts` → `csvPolicy.inference`, `textHeaderWords` or `typedHeaderWords`.
     - **Effect:** columns get a different auto-detected type, which changes rejections on files that don't set the type themselves.
   - **A new type (for example `url`):**
     - add it to `TYPES`;
@@ -90,7 +88,7 @@ bytes ─► read.ts      decode UTF-8, pick delimiter, parse quotes   (refuse w
     - parse it in `parseOperations`;
     - apply it in `replay`;
     - add the UI.
-  - **Raising `maxOperations`** (in `shared/app.config.ts`): more fixes per file, and slower previews for large files.
+  - **Raising `maxOperations`** (in `backend/core/src/csv.policy.ts`): more fixes per file, and slower previews for large files.
 
 ### `src/export.ts`
 - **What it is:**
@@ -114,7 +112,7 @@ bytes ─► read.ts      decode UTF-8, pick delimiter, parse quotes   (refuse w
   - Refusal (`422 EVALUATION_UNAVAILABLE`) when data is too small or leaks the target.
 - **When changed:** only the evaluation panel and the `Evaluation` schema.
 - **Likely changes:**
-  - **Edit `shared/app.config.ts` → `evaluation`:**
+  - **Edit `backend/core/src/evaluation.policy.ts` → `evaluation`:**
     - `minimumRows`, `folds`, `lambda`, `iterations` or `seed`;
     - **Effect:** verdicts and runtime change.
   - **Changing the seed:** fold splits change, so results on the same file shift slightly. The unit test pins deterministic behaviour.

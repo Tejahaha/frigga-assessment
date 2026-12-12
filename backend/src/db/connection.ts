@@ -1,3 +1,10 @@
+/**
+ * Connect Mongo, run migrations and report readiness.
+ *
+ * Takes: Mongo URI, database name, logger and optional retry interval.
+ * Returns: Models, connection, initial-start promise, readiness check and close function.
+ * Expected: Retry unavailable Mongo; readiness requires migrations and a replica set.
+ */
 // One Mongoose connection with fast failure: requests get 503 while Mongo is away instead of hanging.
 // The server starts without Mongo and keeps retrying in the background, then runs migrations.
 import mongoose, { type Connection } from "mongoose";
@@ -18,7 +25,12 @@ export type Database = {
   close(): Promise<void>;
 };
 
-export function openDatabase(uri: string, dbName: string, logger: Logger, retryMs = 2_000): Database {
+export function openDatabase(
+  uri: string,
+  dbName: string,
+  logger: Logger,
+  retryMs = 2000,
+): Database {
   const connection = mongoose.createConnection();
   const models = createModels(connection);
   let closed = false;
@@ -26,13 +38,22 @@ export function openDatabase(uri: string, dbName: string, logger: Logger, retryM
   const started = (async () => {
     while (!closed) {
       try {
-        if (connection.readyState !== 1)
+        if (connection.readyState !== 1) {
           await connection.openUri(uri, {
-            dbName, autoIndex: false, autoCreate: false, bufferCommands: false,
-            serverSelectionTimeoutMS: 1_500, connectTimeoutMS: 1_500, socketTimeoutMS: 10_000, maxPoolSize: 10,
+            dbName,
+            autoIndex: false,
+            autoCreate: false,
+            bufferCommands: false,
+            serverSelectionTimeoutMS: 1500,
+            connectTimeoutMS: 1500,
+            socketTimeoutMS: 10000,
+            maxPoolSize: 10,
           });
+        }
         const ran = await migrate(models);
-        if (ran.length) logger.info({ event: "migrations_applied", migrations: ran }, "migrations applied");
+        if (ran.length) {
+          logger.info({ event: "migrations_applied", migrations: ran }, "migrations applied");
+        }
         migrated = true;
         return;
       } catch {
@@ -46,10 +67,12 @@ export function openDatabase(uri: string, dbName: string, logger: Logger, retryM
     models,
     started,
     async ready() {
-      if (!migrated || connection.readyState !== 1 || !connection.db) return false;
+      if (!migrated || connection.readyState !== 1 || !connection.db) {
+        return false;
+      }
       try {
         // Transactions (account deletion, refresh rotation) need a replica set.
-        const hello = await connection.db.admin().command({ hello: 1 }, { timeoutMS: 1_000 });
+        const hello = await connection.db.admin().command({ hello: 1 }, { timeoutMS: 1000 });
         return typeof hello.setName === "string";
       } catch {
         return false;

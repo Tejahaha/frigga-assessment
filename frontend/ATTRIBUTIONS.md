@@ -20,4 +20,4 @@ The landing headline now uses the mount, stroke draw, and wipe variant of React 
 
 React Bits **GhostFibers** was subsequently integrated only in the landing hero at the user's request. Source: https://github.com/DavidHDev/react-bits/tree/main/src/ts-tailwind/Backgrounds/GhostFibers (matching the supplied WebGL2 renderer). Preserve upstream attribution/license when distributing. Local changes: scoped CSS instead of Tailwind classes, theme integration, live reduced-motion preference, partial-initialization cleanup and WebGL context recovery. No new runtime package is needed.
 
-The landing and auth fallback asset `public/fibers-still.webp` is a still rendered from the existing themed GhostFibers canvas under reduced motion. It shares the upstream attribution above.
+The landing and auth fallback asset `public/branding/backgrounds/fibers-still.webp` is a still rendered from the existing themed GhostFibers canvas under reduced motion. It shares the upstream attribution above.
