@@ -1,16 +1,8 @@
-# CSV Preflight
+# AnyCSV
 
 A React, Express and MongoDB application that checks a CSV before import. Sign in, choose a file, run the check, inspect rejected records, fix them, and download or import passing records when the spreadsheet formula guard permits it.
 
 It works with any headered, comma-separated UTF-8 CSV: columns come from the file's header. Passing these checks does not guarantee acceptance by another importer. All included data is fictional.
-
-## Quick start (Docker)
-
-```sh
-docker compose up --build
-```
-
-Open **http://localhost:3000**, create an account, and open the verification link from **Mailpit** at **http://localhost:8025**. The stack runs the production build, MongoDB 7.0.24 as a single-node replica set (data in a Docker volume) and Mailpit to catch email. Put overrides in an optional `.env` (see `.env.example`). The compose file's two key defaults are public placeholders for this local stack only: set real `JWT_SECRET` and `TOKEN_ENCRYPTION_KEY` values for anything else.
 
 ## Local setup (Node)
 

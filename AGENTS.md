@@ -1,6 +1,6 @@
 # Contributor guide
 
-CSV Preflight: React frontend, Express + MongoDB backend, pure CSV rules. Setup and commands are in README.md.
+AnyCSV: React frontend, Express + MongoDB backend, pure CSV rules. Setup and commands are in README.md.
 
 ## Project map
 

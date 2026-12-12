@@ -1,4 +1,4 @@
-# Red-team engagement: CSV Preflight
+# Red-team engagement: AnyCSV
 
 You are the red team. This is an authorized security and robustness assessment of an
 in-development web app, run only against the owner's local machine. The owner wants every

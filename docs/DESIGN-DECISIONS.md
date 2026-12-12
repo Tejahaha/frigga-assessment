@@ -139,6 +139,7 @@ Each entry gives the choice, why it fits an app of this size (one Node process, 
 - **Choice.** Mongoose models declare every index and TTL.
   - A replica set is required: transactions (account deletion) need one, and `/ready` reports 503 without one.
   - Locally, `npm run mongo:local` runs a persistent single-node `rs0`. Tests use `MongoMemoryReplSet` and dedicated `csv_preflight_test_*` databases, never mocks.
+  - Development can also point `MONGO_URI` at Atlas (`mongodb+srv://`); no code changes. Connection timeouts stay at 1.5 s because a slow first connection is retried every 2 s, and longer ones would delay the 503 during an outage. Raise them if `/ready` proves unreliable.
   - Migrations are an ordered list with applied ids recorded in a `migrations` collection, run once at startup.
 - **Rejected.** The raw driver plus hand-written validation: Mongoose was chosen by the project owner. migrate-mongo: a dependency for one migration.
 - **Change when.** Migrations need rollbacks or run across services. Adopt migrate-mongo then.
@@ -178,6 +179,12 @@ Every response is `Cache-Control: no-store`. The data is per-user, small and cha
 
 ## Frontend
 
+### Product name and logo
+- **Choice.** The product, interface, emails, downloads, API document and new Google Sheets are named AnyCSV (formerly CSV Preflight). `frontend/src/Logo.tsx` holds the symbol as inline SVG; the favicon, app icons and video poster come from `frontend/public/logo_mockups`.
+- **Why.** One component keeps the mark identical in the header, footer and sign-in card, and it takes its colour from the text around it.
+- **Rejected.** The PNG lockups: they blur when scaled and have fixed padding. Renaming the `csv_preflight` database, the `preflight_*` cookies and the `@preflight/*` workspaces: users never see them, and changing them would strand existing data and sign everyone out.
+- **Change when.** The brand changes again, or a fresh database makes renaming the internal identifiers free.
+
 - **Choice.**
   - **Routing.** A tiny History-API router (`frontend/src/router.ts`).
   - **Sessions.** `AuthProvider` performs one silent refresh on load and shows a loading state instead of flashing the login page. Protected pages redirect to `/login?next=<path>`, and only same-site paths are accepted as `next`.
@@ -208,13 +215,34 @@ Every response is `Cache-Control: no-store`. The data is per-user, small and cha
 - **Column rules.** At most six rows are rendered at a time. Users can search column labels, filter by type or current problems, and jump from a rejection or date-order warning directly to the corresponding control. This keeps the 200-column limit usable with native controls, stable focus, and no virtualization library.
 - **Working-copy revision.** While a recheck is pending, show committed rules and the last completed counts. A successful request replaces them together and an error appears beside the initiating tools. Fix previews are revision-bound. Download and import are guarded against revisions that are still being checked.
 
+### Story mode
+
+- **Choice.** Five sample files live as text in `frontend/src/stories.ts`, each with a few one-line steps. `/check?story=<id>` loads the sample into the real checker and runs a real check; `StoryGuide.tsx` outlines the part each step describes. Sign-in stays required. In the email story the only reachable address is the visitor's own, so a test message cannot go to anyone else.
+- **Why.** Visitors learn the product itself, not a simulation of it. `stories.test.tsx` runs every sample through the CSV rules, so a rule change that breaks a story's promise fails a test.
+- **Rejected.** A tour library (a dependency for one card), a separate demo page (a second checker to maintain) and an endpoint without sign-in.
+- **Cost.** A story uses one upload from the rate limit and appears in the visitor's own history, like any check.
+- **Change when.** Stories need translation or editing by people who do not touch code.
+
+### Rejected-rows download
+
+- **Choice.** `rejectedCSV` builds the file in the browser from the result already on screen: the rejected rows plus a last "Problem" column. Rows that are too long get "Extra value" columns. A possible spreadsheet formula blocks the file, as it does the cleaned CSV.
+- **Rejected.** A server endpoint: the browser already holds the rows, and the server keeps none.
+
+### Column-rule templates
+
+- **Choice.** Saved in `localStorage`, per account, and matched to a file by column name, ignoring case and outer spaces. Only rules the user changed are saved. Columns the file lacks are named, not guessed. Applying a template replaces the current rules.
+- **Why.** Column names come from uploads, and uploads are not stored in Mongo. No new route, schema or migration is needed.
+- **Rejected.** A Mongo collection, for that reason. Renaming or dropping columns: the cleaned CSV keeps the original header.
+- **Limit.** Templates stay in one browser and stay there after sign-out or account deletion until deleted or the site data is cleared.
+- **Change when.** People need templates on several devices or shared in a team. That needs a decision on storing column names.
+
 ### Working-page design system (checker, sign-in, account)
 
 - **Theme.** `theme.css` owns palette, action ink, text roles, control boundaries, focus, dimensions, and corner geometry. Working panels use hairline borders and a 20px radius. Controls use 12px corners and 44px targets by default. Overlay elevation is reserved for native dialogs. The brand and sample record retain their editorial composition.
 - **Motion and feedback.** Arc motion tokens feed both the React components and CSS timing variables. The form, checker, contact and export controls own their pending/error/success feedback. Working surfaces appear immediately, with bounded motion for press, selection, preview, and copy acknowledgment. Reduced motion keeps each state available.
 - **Responsive issues.** Desktop table and narrow issue list share the same filtering, sorting and paging state. CSS chooses the presentation using report width; focus is transferred to the equivalent action when a breakpoint hides the current control.
 - **Route and decoration loading.** Checker, account, auth, evaluation and Excel guide code load at their entry points. The landing headline uses React Bits StrokeText’s outline draw, left-to-right SVG wipe and outline-only hover redraw. The four-color gradient follows the wipe and settles to white. In-flow Instrument Sans text reserves the heading geometry and provides its accessible name. Reduced motion shows the final text immediately. The landing loads GhostFibers at once and plays its original reveal when WebGL is ready. The renderer caps backing pixels and stops offscreen or under reduced motion. The still frame was rendered by the existing shader and covers loading and WebGL failures. The landing footer flows with the page so keyboard focus can reveal it.
-- **Landing example and video.** The interactive demo keeps its own content and centered reading width. A configured demo video has a separate player below it with no preload. An unconfigured build omits the player.
+- **Landing video and continuation.** The hero keeps one bundled video player with no preload and an optional deployment URL override. Below it, a separate continuation component explains the actual checking workflow, working-copy fixes, contact options, exports and data handling. Static CSV illustrations are labelled as fictional; they do not simulate a second checker. The original image-only workflow section is retired. An expandable engineering section documents implemented storage boundaries, request protection, rate limits, recoverable jobs and diagnostics, with deployment caveats. Limits are read from shared policy. The home footer links to actual product routes and section anchors. All continuation styles are scoped separately from working pages, and native disclosures preserve keyboard operation without additional state or dependencies.
 - **Native affordances.** One `AuthCard` supports the auth flow. The app enhances native select appearance where available and keeps the browser control elsewhere. Confirmations retain native focus boundaries or use a labelled in-page confirmation with explicit focus restoration. Account integration state appears once per connection.
 
 ## Delivery

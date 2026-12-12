@@ -1,6 +1,6 @@
 # backend/
 
-The server half of CSV Preflight: an Express API on MongoDB that checks CSV files, keeps per-account history counts, runs background jobs, and talks to Google (sign-in, Sheets import, Gmail send). In production the same process also serves the built frontend.
+The server half of AnyCSV: an Express API on MongoDB that checks CSV files, keeps per-account history counts, runs background jobs, and talks to Google (sign-in, Sheets import, Gmail send). In production the same process also serves the built frontend.
 
 Each folder has its own README covering every file: what it is, what it maintains, how it fits in, what you would likely change, and what happens when you do.
 
