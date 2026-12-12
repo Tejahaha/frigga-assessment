@@ -1,0 +1,16 @@
+2026-12-12 | commit 132d4dc | AnyCSV API contract audit
+
+I read the current frontend request helper, route map and feature callers; backend app, routes, request schemas, upload and error middleware; and package scripts. I ran git status, git rev-parse, source searches, and npm.cmd run verify independently in backend and frontend.
+
+Five findings:
+1. The browser uses one request helper. It attaches an in-memory bearer token, sends same-origin cookies, and refreshes and retries once after most 401 responses.
+2. CSV checks, previews, evaluations and Sheets imports send multipart files. Multer limits file count, size and form fields in memory.
+3. Check history and job reads use the current account ID. A missing or other-account job returns 404.
+4. Ordinary JSON responses use shared success and error envelopes. OAuth callbacks use browser popup or navigation responses.
+5. Frontend and backend maintain separate route maps. Neither package currently has an automated API test script in its package manifest.
+
+Source-level risk, not reproduced: a refresh already in flight during sign-out can restore the browser's signed-in state, because refreshSession does not check for an intervening sign-out.
+
+Backend lint, typecheck and format checks passed; its build failed with EPERM writing dist. Frontend lint and TypeScript checks passed; Vite failed with EPERM clearing dist. Escalated reruns could not start because the command helper reported a setup-refresh error.
+
+I made no live HTTP, database or provider requests. Running API behavior, persistence, Google/Gmail delivery and complete production builds remain unverified.
