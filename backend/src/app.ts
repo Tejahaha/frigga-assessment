@@ -71,6 +71,20 @@ export function createApp({ settings, db, logger, emailSink, sentry = false, job
   app.disable("x-powered-by");
   app.set("trust proxy", settings.trustProxy);
   app.use(requestId(), httpLogger(logger), securityHeaders(settings), cors(settings));
+  // Keep local cookies and OAuth callbacks on the configured browser origin.
+  if (settings.env === "development") app.use((req, res, next) => {
+    if (req.method !== "GET" || !req.accepts("html")) return next();
+    const canonical = new URL(settings.frontendOrigin);
+    const host = req.get("host");
+    const aliases = new Set(["localhost", "127.0.0.1"]);
+    let requested: URL;
+    try { requested = new URL(`http://${host}`); } catch { return next(); }
+    if (aliases.has(canonical.hostname) && aliases.has(requested.hostname) &&
+      requested.hostname !== canonical.hostname && requested.port === canonical.port) {
+      return void res.redirect(302, canonical.origin + req.originalUrl);
+    }
+    next();
+  });
   app.use(healthRoutes(db));
   if (settings.env === "development") app.use(docsRoutes());
 

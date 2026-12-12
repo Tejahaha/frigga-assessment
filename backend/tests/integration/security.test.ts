@@ -48,6 +48,21 @@ test("CORS allows only the configured origin, with credentials", async () => {
   assert.equal(denied.headers["access-control-allow-origin"], undefined);
 });
 
+test("development page navigation uses the configured local OAuth origin", async () => {
+  const local = await testApp({ settings: { env: "development" } });
+  try {
+    const redirect = await request(local.app).get("/login?next=%2Fcheck")
+      .set("Host", "localhost:3000").set("Accept", "text/html");
+    assert.equal(redirect.status, 302);
+    assert.equal(redirect.headers.location, ORIGIN + "/login?next=%2Fcheck");
+    const rejected = await request(local.app).post("/api/v1/auth/google")
+      .set("Host", "localhost:3000").set("Origin", "http://localhost:3000");
+    assert.equal(rejected.status, 403);
+  } finally {
+    await local.close();
+  }
+});
+
 test("state-changing requests need the frontend Origin (or Referer)", async () => {
   const u = await t.user();
   const body = { email: u.email, password: u.password };
