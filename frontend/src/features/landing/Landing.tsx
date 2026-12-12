@@ -1,4 +1,5 @@
 import BrandFibers from "../../shared/branding/BrandFibers.js";
+import HeroActions from "./components/HeroActions.js";
 import LaunchVideoCover from "./components/LaunchVideoCover.js";
 import LandingContinuation from "./components/LandingContinuation.js";
 import { stories } from "../stories/stories.js";
@@ -17,6 +18,7 @@ export default function Landing() {
               <span>Check your</span> CSV
             </h1>
             <p>Find broken rows, invalid values and duplicates</p>
+            <HeroActions />
           </div>
         </div>
       </section>

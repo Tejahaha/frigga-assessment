@@ -1,4 +1,4 @@
-// Open-checker link and demo download. Not rendered yet: its new place on the home page is undecided.
+// The hero's checker link and demo CSV download.
 import { useRef, useState } from "react";
 import { ArrowDownToLine, ArrowRight } from "lucide-react";
 import { Button } from "../../../shared/ui/arc/button/button.js";
