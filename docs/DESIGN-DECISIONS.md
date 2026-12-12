@@ -38,7 +38,7 @@ Each entry gives the choice, why it fits an app of this size (one Node process, 
   - Failures are `{ success: false, error: { code, message, details?, requestId } }`.
   - Typed `AppError`s carry the status and code. Anything else becomes a generic 500 with the stack kept in logs. Database driver errors become 503 `DB_UNAVAILABLE`.
   - History uses cursor pagination (`_id` cursor, `limit + 1`).
-- **Why.** One shape means the client has one parser (`frontend/src/api/client.ts`). The requestId lets a user quote a failure that support can find in logs.
+- **Why.** One shape means the client has one parser (`frontend/src/shared/api/client.ts`). The requestId lets a user quote a failure that support can find in logs.
 - **Rejected.** Offset pagination, which drifts on insert. GraphQL.
 - **Change when.** A breaking change to the shape is needed. Add `/api/v2`; never mutate v1.
 
@@ -196,13 +196,13 @@ Every response is `Cache-Control: no-store`. The data is per-user, small and cha
 ## Frontend
 
 ### Product name and logo
-- **Choice.** The product, interface, emails, downloads, API document and new Google Sheets are named AnyCSV (formerly CSV Preflight). `frontend/src/Logo.tsx` holds the symbol as inline SVG; the favicon, app icons and video poster come from `frontend/public/logo_mockups`.
+- **Choice.** The product, interface, emails, downloads, API document and new Google Sheets are named AnyCSV (formerly CSV Preflight). `frontend/src/shared/branding/Logo.tsx` renders the symbol from `frontend/public/branding/logos/anycsv.svg`; the favicon and app icons are in `frontend/public/branding/icons`, and the video poster is in `frontend/public/landing/posters`.
 - **Why.** One component keeps the mark identical in the header, footer and sign-in card, and it takes its colour from the text around it.
 - **Rejected.** The PNG lockups: they blur when scaled and have fixed padding. Renaming the `csv_preflight` database, the `preflight_*` cookies and the `@preflight/*` workspaces: users never see them, and changing them would strand existing data and sign everyone out.
 - **Change when.** The brand changes again, or a fresh database makes renaming the internal identifiers free.
 
 - **Choice.**
-  - **Routing.** A tiny History-API router (`frontend/src/router.ts`).
+  - **Routing.** A tiny History-API router (`frontend/src/app/router.ts`).
   - **Sessions.** `AuthProvider` performs one silent refresh on load and shows a loading state instead of flashing the login page. Protected pages redirect to `/login?next=<path>`, and only same-site paths are accepted as `next`.
   - **API client.** It refreshes once on a 401 and retries the request once. Concurrent 401s share one refresh, and a Web Lock (`navigator.locks`) serialises refresh across tabs, because rotation would otherwise look like reuse.
   - **Validation.** Inline, using the shared schemas.
@@ -233,7 +233,7 @@ Every response is `Cache-Control: no-store`. The data is per-user, small and cha
 
 ### Story mode
 
-- **Choice.** Five sample files live as text in `frontend/src/stories.ts`, each with a few one-line steps. `/check?story=<id>` loads the sample into the real checker and runs a real check; `StoryGuide.tsx` outlines the part each step describes. Sign-in stays required. In the email story the only reachable address is the visitor's own, so a test message cannot go to anyone else.
+- **Choice.** Five sample files live as text in `frontend/src/features/stories/stories.ts`, each with a few one-line steps. `/check?story=<id>` loads the sample into the real checker and runs a real check; `StoryGuide.tsx` outlines the part each step describes. Sign-in stays required. In the email story the only reachable address is the visitor's own, so a test message cannot go to anyone else.
 - **Why.** Visitors learn the product itself, not a simulation of it. `stories.test.tsx` runs every sample through the CSV rules, so a rule change that breaks a story's promise fails a test.
 - **Rejected.** A tour library (a dependency for one card), a separate demo page (a second checker to maintain) and an endpoint without sign-in.
 - **Cost.** A story uses one upload from the rate limit and appears in the visitor's own history, like any check.

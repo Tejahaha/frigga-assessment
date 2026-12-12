@@ -6,10 +6,10 @@ AnyCSV: React frontend, Express + MongoDB backend, pure CSV rules. Setup and com
 
 | Area | Where |
 | --- | --- |
-| UI, pages, styles | `frontend/src` (theme in `frontend/src/styles/theme.css`) |
+| UI, pages, styles | `frontend/src` (theme in `frontend/src/app/styles/theme.css`) |
 | CSV rules and export logic | `backend/core/src` |
 | Non-secret limits, routes and timings | Owning backend policy files; see `backend/README.md` |
-| Request validation | Backend feature schemas; independent browser form schemas in `frontend/src/api/contracts` |
+| Request validation | Backend feature schemas; independent browser form schemas in `frontend/src/features/auth/auth.schemas.ts` |
 | HTTP modules (routes → controller → service → repository), middleware, Mongoose models, config | `backend/src` |
 | API contract | `backend/src/modules/docs/openapi.ts` + `backend/openapi.components.yaml` (`npm run openapi`) |
 | Design decisions | `docs/DESIGN-DECISIONS.md` |
@@ -18,10 +18,10 @@ AnyCSV: React frontend, Express + MongoDB backend, pure CSV rules. Setup and com
 
 Read only what the change touches.
 
-- Styling: the affected component and `frontend/src/styles/theme.css`.
+- Styling: the affected component and `frontend/src/app/styles/theme.css`.
 - Validation: the relevant rule in `backend/core/src` and its owning folder README.
 - API or Sheets: the module in `backend/src/modules`, its `schemas.ts`, and `backend/openapi.components.yaml`.
-- Auth or accounts: `backend/src/modules/auth`, `backend/src/middleware/auth.ts`, `frontend/src/api/client.ts`, `frontend/src/auth`.
+- Auth or accounts: `backend/src/modules/auth`, `backend/src/middleware/auth.ts`, `frontend/src/shared/api/client.ts`, `frontend/src/features/auth`.
 
 ## Change rules
 
