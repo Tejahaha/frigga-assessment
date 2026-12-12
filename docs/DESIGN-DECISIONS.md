@@ -72,6 +72,7 @@ Each entry gives the choice, why it fits an app of this size (one Node process, 
   - **Rotation.** Every refresh rotates the token. Reusing an already-rotated token revokes the whole family and ends every session (theft signal).
   - **Expiry.** A TTL index removes expired tokens.
   - **Logout everywhere.** It bumps `tokenVersion`, which every access token carries, and deletes refresh tokens.
+  - **Sign-out during a refresh.** The browser counts session changes and drops a refresh result that started before the latest one. Sign-out waits for a running refresh and shares its Web Lock, so the server always ends the newest refresh token. Without Web Locks, this ordering holds within one tab only.
 - **Why.** XSS cannot read the refresh token. The short access token limits replay. A database lookup per request (the user, for `tokenVersion`) is cheap at this size and makes revocation immediate.
 - **Rejected.**
   - Server sessions in a cookie store: equally valid. JWT was in the spec, and the refresh-family design gives theft detection.

@@ -3,7 +3,7 @@ import { apiRoutes } from "../../shared/api/routes.js";
 // pages wait for "loading" to settle). Protected pages send signed-out visitors to /login?next=...
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 
-import { apiRequest, onSessionChange, refreshSession, setSession, type Session, type User } from "../../shared/api/client.js";
+import { apiRequest, endSession, onSessionChange, refreshSession, setSession, type Session, type User } from "../../shared/api/client.js";
 import { navigate } from "../../app/router.js";
 
 type AuthState = {
@@ -35,8 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }));
     },
     async signOut() {
-      await apiRequest(apiRoutes.logout, { method: "POST" }).catch(() => {});
-      setSession(null);
+      await endSession();
       navigate("/");
     },
     async reload() {

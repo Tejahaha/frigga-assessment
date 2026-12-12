@@ -16,6 +16,8 @@ export type Session = { accessToken: string; user: User };
 
 let accessToken: string | null = null;
 let refreshing: Promise<Session | null> | null = null;
+// Goes up on every sign-in, sign-out or refresh, so a late response can tell that it is out of date.
+let sessionRevision = 0;
 const listeners = new Set<(user: User | null) => void>();
 
 export const onSessionChange = (listener: (user: User | null) => void) => {
@@ -23,6 +25,7 @@ export const onSessionChange = (listener: (user: User | null) => void) => {
   return () => void listeners.delete(listener);
 };
 export function setSession(session: Session | null) {
+  sessionRevision += 1;
   accessToken = session?.accessToken ?? null;
   listeners.forEach((listener) => listener(session?.user ?? null));
 }
@@ -40,29 +43,45 @@ async function parse<T>(response: Response): Promise<T> {
   return body.data as T;
 }
 
+/** One cookie change at a time across tabs: refresh and sign-out must not overlap. */
+async function withSessionLock<T>(run: () => Promise<T>): Promise<T> {
+  return navigator.locks ? await navigator.locks.request("preflight-refresh", run) : await run();
+}
+
 /**
  * Exchanges the refresh cookie for a new access token. One refresh at a time per tab, and across tabs
  * through a Web Lock: rotation makes the old cookie invalid, so two parallel refreshes would look like theft.
+ * A result that arrives after the session changed is dropped, so it cannot undo a sign-out or replace a newer login.
  */
 export function refreshSession(): Promise<Session | null> {
   refreshing ??= (async () => {
+    const startedAt = sessionRevision;
+    const apply = (session: Session | null) => {
+      if (sessionRevision !== startedAt) return null;
+      setSession(session);
+      return session;
+    };
     const run = async () => {
       const response = await fetch(apiRoutes.refresh, { method: "POST", credentials: "same-origin" });
       if (!response.ok) return null;
       return parse<Session>(response);
     };
     try {
-      const session = navigator.locks ? await navigator.locks.request("preflight-refresh", run) : await run();
-      setSession(session);
-      return session;
+      return apply(await withSessionLock(run));
     } catch {
-      setSession(null);
-      return null;
+      return apply(null);
     } finally {
       refreshing = null;
     }
   })();
   return refreshing;
+}
+
+/** Signs out after any running refresh, so the server ends the newest session. Signs out here even if the request fails. */
+export async function endSession(): Promise<void> {
+  await refreshing;
+  await withSessionLock(() => apiRequest(apiRoutes.logout, { method: "POST" })).catch(() => {});
+  setSession(null);
 }
 
 export async function apiRequest<T>(path: string, init: RequestInit & { idempotencyKey?: string } = {}, retried = false): Promise<T> {
