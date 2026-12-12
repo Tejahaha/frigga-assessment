@@ -1,0 +1,4 @@
+Candidate Name,Email Address,Job,Applied On,Recruiter,Problem
+Daniel Okafor,daniel.okafor@northwind,Data Analyst,2026-11-04,M. Iyer,"""daniel.okafor@northwind"" is not a valid email: it needs a name, @ and a dotted domain."
+Priya Shah,priya.shah@northwind.test,Data Analyst,2026-11-03,A. Rao,Same as record 2 in every cell.
+Noah Berg,noah.berg@northwind.test,Engineer,2026-11-08,,Has 4 of the header's 5 columns. Missing: Recruiter.

@@ -28,6 +28,21 @@ export function exportCSV(result: Exportable): string {
   return stringify(exportRows(result), { record_delimiter: "\r\n" });
 }
 
+/** Only the rejected rows, values unchanged, with a last column that says what is wrong with each. */
+export function rejectedCSV({ headers, rejected }: Pick<CheckResult, "headers" | "rejected">): string {
+  // Rows can be shorter or longer than the header; pad everything so "Problem" lines up.
+  const width = Math.max(headers.length, ...rejected.map((row) => row.cells.length));
+  const pad = (cells: string[], filler: (index: number) => string) =>
+    Array.from({ length: width }, (_, i) => cells[i] ?? filler(i));
+  const rows = [
+    [...pad(headers, (i) => `Extra value ${i - headers.length + 1}`), "Problem"],
+    ...rejected.map((row) => [...pad(row.cells, () => ""), row.issues.map((issue) => issue.message).join(" ")]),
+  ];
+  if (rows.some((row) => row.some(isFormulaRisk)))
+    throw new AppError(422, "EXPORT_BLOCKED", "A rejected row may contain a spreadsheet formula, so this download is blocked. The original CSV is still available under Send or download.");
+  return stringify(rows, { record_delimiter: "\r\n" });
+}
+
 /** Number of cells (any row, passing or rejected) that a spreadsheet could run as a formula. */
 export function countUnsafeCells(rows: { cells: string[] }[]): number {
   return rows.reduce((n, row) => n + row.cells.filter(isFormulaRisk).length, 0);

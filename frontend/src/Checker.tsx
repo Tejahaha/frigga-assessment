@@ -11,18 +11,23 @@ import {
   type SortState,
 } from "./components/arc/sortable-data-table/sortable-data-table.js";
 import type { CheckResult, ColumnOverride, Issue, Summary } from "../../backend/core/src/index.js";
+import { AppError } from "../../backend/core/src/errors.js";
+import { rejectedCSV } from "../../backend/core/src/export.js";
 import type { Operation, PreviewResult } from "../../backend/core/src/operations.js";
 import { findContacts, validDialCode } from "../../backend/core/src/contact.js";
 import ContactPanel, { type ContactSelection } from "./ContactPanel.js";
 import ColumnPanel from "./ColumnPanel.js";
 import FixPanel from "./FixPanel.js";
-import { downloadDemo } from "./download.js";
+import RuleTemplates from "./RuleTemplates.js";
+import StoryGuide, { CsvChecklist, StoryPicker } from "./StoryGuide.js";
+import { findStory, type Story } from "./stories.js";
+import { download, downloadDemo } from "./download.js";
 import ImportPanel, { PENDING_CONSENT, type Run } from "./ImportPanel.js";
 import { ApiError } from "./api/client.js";
 import { createCheck, evaluateCheck, previewCheck } from "./features/checks/api.js";
 import { useCheckHistory } from "./features/checks/useCheckHistory.js";
 import { appConfig } from "../../shared/app.config.js";
-import { guardWorkspaceDeparture } from "./router.js";
+import { canLeaveWorkspace, guardWorkspaceDeparture } from "./router.js";
 import "./styles/checker.css";
 
 const MAX_BYTES = appConfig.csv.maxFileBytes;
@@ -85,7 +90,11 @@ function outcomeText(busy: boolean, result: CheckResult | null) {
     (formulas ? " Export blocked: possible spreadsheet formulas." : "");
 }
 
-export default function Checker({ emailVerified = true }: { emailVerified?: boolean }) {
+export default function Checker({ emailVerified = true, userId = "", userEmail = "sam.lee@northwind.test" }: {
+  emailVerified?: boolean; userId?: string; userEmail?: string;
+}) {
+  const [story, setStory] = useState<Story | null>(null);
+  const [rejectedError, setRejectedError] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [result, setResult] = useState<CheckResult | null>(null);
   const [rechecking, setRechecking] = useState(false);
@@ -155,15 +164,41 @@ export default function Checker({ emailVerified = true }: { emailVerified?: bool
     setError("");
     setWorkError("");
     setRuleError("");
+    setRejectedError("");
     setRuleTarget(null);
     setRun(null);
     setFilter("");
     setPage(0);
   }
 
-  async function submit(e: React.FormEvent) {
+  function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!file || pending.current || importing) return;
+    if (file) void runCheck(file);
+  }
+
+  /** Loads a story's sample as if the visitor had chosen the file, and checks it. */
+  function startStory(next: Story) {
+    if (pending.current || importing || !canLeaveWorkspace()) return;
+    const sample = new File([next.csv(userEmail)], next.fileName, { type: "text/csv" });
+    setStory(next);
+    history.replaceState(null, "", `/check?story=${next.id}`);
+    chooseFile(sample);
+    void runCheck(sample);
+  }
+
+  function leaveStory() {
+    setStory(null);
+    history.replaceState(null, "", "/check");
+  }
+
+  // A story link (/check?story=find) starts on arrival, also after the sign-in redirect.
+  useEffect(() => {
+    const linked = findStory(new URLSearchParams(location.search).get("story"));
+    if (linked) startStory(linked);
+  }, []);
+
+  async function runCheck(file: File) {
+    if (pending.current || importing) return;
     if (file.size > MAX_BYTES) {
       setError(appConfig.messages.fileSize(MAX_BYTES / 1_048_576));
       return;
@@ -301,7 +336,6 @@ export default function Checker({ emailVerified = true }: { emailVerified?: bool
     <main className="checker app-page page-container min-w-0 pt-10 pb-16 max-[800px]:pt-8 max-[800px]:pb-12" id="main-content">
       <section className="checker-heading">
         <h1 ref={pageHeading} tabIndex={-1}>Check your CSV</h1>
-        <p>Review flagged records before you import.</p>
       </section>
       <div className="workspace" data-checked={hasRun}>
         <section className="upload app-card" aria-labelledby="check-title" data-compact={compact} data-file-stage={busy ? "checking" : hasRun ? "checked" : file ? "selected" : "empty"}>
@@ -335,7 +369,7 @@ export default function Checker({ emailVerified = true }: { emailVerified?: bool
                     aria-label="Choose a CSV file"
                     accept={appConfig.csv.acceptedFileTypes.join(",")}
                     disabled={importing}
-                    onChange={(e) => { const next = e.target.files?.[0]; if (next) chooseFile(next); }}
+                    onChange={(e) => { const next = e.target.files?.[0]; if (next) { if (story) leaveStory(); chooseFile(next); } }}
                     onDragEnter={() => setDragOver(true)}
                     onDragLeave={() => setDragOver(false)}
                     onDrop={() => setDragOver(false)}
@@ -380,6 +414,14 @@ export default function Checker({ emailVerified = true }: { emailVerified?: bool
                 {!result && <p>Choose a CSV to see what passes and which records need attention.</p>}
               </div>
             </header>
+            {!result && (
+              <div className="checker-start">
+                <h3>New here? Play a sample story</h3>
+                <StoryPicker disabled={busy} onStart={startStory} />
+                <h3>What works with your own file</h3>
+                <CsvChecklist />
+              </div>
+            )}
             {result && (
               <>
                 <ResultSummary result={result} onRule={(position, control) => setRuleTarget({ position, control })}
@@ -431,7 +473,16 @@ export default function Checker({ emailVerified = true }: { emailVerified?: bool
                     <option value="field:asc">Column A–Z</option><option value="field:desc">Column Z–A</option>
                   </select>
                 </label>
+                <Button type="button" variant="secondary" className="rejected-download" onClick={() => {
+                  try {
+                    download(rejectedCSV(result), "anycsv-rejected.csv");
+                    setRejectedError("");
+                  } catch (e) {
+                    setRejectedError(e instanceof AppError ? e.message : "The rejected rows could not be downloaded.");
+                  }
+                }}><Download size={15} aria-hidden="true" />Download rejected rows</Button>
               </div>
+              {rejectedError && <p className="error" role="alert">{rejectedError}</p>}
               <details className="mb-3 text-sm">
                 <summary className="cursor-pointer text-app-secondary">Phone country code</summary>
                 <label className="mt-2 flex flex-wrap items-center gap-2">
@@ -463,6 +514,8 @@ export default function Checker({ emailVerified = true }: { emailVerified?: bool
             <>
               <StepCard index={1} title="Column rules" description="Required flags blanks. Unique flags repeated values. Changes run a new check.">
                 <p role="status" className="work-pending">{workAction === "rules" ? "Rechecking column rules. Showing the last completed results." : ""}</p>
+                <RuleTemplates key={`templates-${run.version}`} userId={userId} columns={result.columns} applied={run.overrides ?? []}
+                  disabled={rechecking || importing} onApply={(overrides) => void recheck(overrides)} />
                 <ColumnPanel key={run.version} columns={result.columns} applied={run.overrides ?? []}
                   busy={rechecking} locked={importing} error={ruleError} problemColumns={problemColumns} target={ruleTarget}
                   onRecheck={(overrides) => void recheck(overrides)} />
@@ -519,6 +572,13 @@ export default function Checker({ emailVerified = true }: { emailVerified?: bool
         (visibleTrigger ?? issueHeading.current ?? resultHeading.current)?.focus();
       }} />}
       <RecentChecks runs={runs} error={historyError} phase={historyPhase} onRefresh={() => void loadHistory()} />
+      {story && <StoryGuide key={story.id} story={story} ready={hasRun} busy={busy} onStart={startStory}
+        onRestart={() => startStory(story)} onClose={leaveStory} onOwnFile={() => {
+          if (pending.current || importing || !canLeaveWorkspace()) return;
+          leaveStory();
+          chooseFile(null);
+          document.getElementById("file")?.focus();
+        }} />}
     </main>
   );
 }
