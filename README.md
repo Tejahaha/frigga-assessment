@@ -46,11 +46,15 @@ I built AnyCSV with help from **Code0**, an extension that runs AI agents on my 
 | **Bug Hunter** | Look for things that don't work | Found two bugs that could lose a valid row or refuse a valid file. Both are now fixed. It also confirmed the sign-out bug, which is now fixed |
 | **Tester** | Find what wasn't being tested, and test it | Found that signing out could sometimes be undone. Now fixed |
 | **Security Reviewer** | Look for ways the app could be unsafe | Found two weaknesses. Neither is fixed yet |
-| **README Drift Reviewer** | Compare the documents with the real app before I push code | Noticed that the demo video was missing and the privacy section was incomplete. Both are corrected |
+| **README Drift Reviewer** | Compare the documents with the real app each time I push code | Noticed that the demo video was missing and the privacy section was incomplete. Both are corrected |
 | **Backend Summary** | Explain how the server side is organized | Gave me a map of the server code |
 | **Frontend Auditor** | Explain how the website side is organized | Gave me a map of every page and what each one does |
 | **Git Helper** | Help me publish the reorganized project safely | Checked for private files and wrote the steps to follow. It was blocked before it could publish anything |
 | **API Contract Auditor** | Compare the requests the website makes with what the server accepts | Listed 33 routes (all but the two development-only docs pages). Every website request it found has a matching server route. It also flagged the sign-out bug, now fixed, and that the website and server keep separate lists of routes that could drift apart |
+
+**README Drift Reviewer at work.** Its recent runs, each started by a push to `master`:
+
+![Code0 settings for the README Drift Reviewer, with five completed runs listed under Recent runs, each labeled "pushed master"](docs/agent_works/review_drift_reviewer_working.png)
 
 ### What I was accountable for
 
@@ -58,6 +62,26 @@ I built AnyCSV with help from **Code0**, an extension that runs AI agents on my 
 - **The agents' work:** what each one was asked to do, and the limits it worked under. For example, the README Drift Reviewer can read and report, but can't change anything.
 - **Decisions:** which findings to act on, and which could wait. I also chose to split the app in two, use a hosted database, and remove the automated tests from this version.
 - **The result:** what was published, including any mistakes. The problems I haven't fixed are listed under [Known issues](#known-issues).
+
+### Code0: CSV upload and reload trace
+
+**Goal.** I wanted to know whether the website and the server agree on what a CSV upload looks like, and what is left after you reload the page.
+
+**How I used Code0.** I created two read-only helpers, Frontend State Tracker and Backend Response Checker, and had the main Code0 agent coordinate them. The frontend helper worked out the request from the website code. The backend helper compared that unchanged request with the server code. The frontend helper then worked out what the response would change on screen and what would survive a reload. I reviewed the visible helper calls and run IDs, and checked that the request details were carried into the backend handoff.
+
+![The main Code0 agent has called Frontend State Tracker with the upload task and is waiting for its findings](docs/agent_works/using_frontend_state_tracker.png)
+
+*The main agent has handed the upload task to Frontend State Tracker and is waiting for its reply.*
+
+**What got in the way.** Early attempts only checked playbooks or reported that the helpers couldn't be called. A focused test with the native invocation tool started a helper, but its first task left out the marker text I had asked for. I retried with the complete instruction, and run `s1797102781024117` returned the marker exactly. The lesson was that every call must carry its full context. Creating a shared task file was blocked during approval setup, so the main agent passed findings between helpers directly. Some helper runs couldn't open the source, so it also gave them short, labeled excerpts. The backend retry (`s1797103613811543`) and the reload retry (`s1797103882486317`) then completed.
+
+**Result.** No mismatch found in the reviewed source.
+
+- **Upload:** the website sends `POST /api/v1/checks` as multipart with one `file` part ([`api.ts`](frontend/src/features/checks/api.ts)). The [server route](backend/src/modules/checks/routes.ts) accepts that shape, and its response has the fields the page uses.
+- **Example:** for a two-row sample, the trace predicted 2 total, 1 passed and 1 rejected, subject to validation.
+- **Reload:** the [checker page](frontend/src/features/checks/Checker.tsx) keeps the file and full result in memory. After a reload, the page [fetches history again](frontend/src/features/checks/useCheckHistory.ts). If the check summary was saved and loads, its counts can reappear. The original file, rejected-row details and downloads can't be restored from [that summary](backend/src/modules/checks/repository.ts).
+
+**Limits.** This was a manual, read-only trace of the source at commit `1774aca`. No live upload, browser reload, database write or automatic Git trigger was verified as part of it. It did not establish everything that separate retry (idempotency) records contain or how long they are kept. No app code changed.
 
 ### How Code0 helped overall
 
@@ -273,7 +297,7 @@ Google Sheets exports and model comparisons take longer, so they run as backgrou
 | Choice | Reason |
 | --- | --- |
 | CSV rules are kept apart from the server code | They can be read and run on their own |
-| Only counts are saved | A leaked database would not expose anyone's spreadsheet |
+| CSV checks save counts, not rows | The saved check history can't be used to rebuild someone's spreadsheet |
 | Retries carry a unique key | A lost connection can't save a check, create a Sheet or send an email twice |
 | The job queue uses MongoDB, not Redis | The app runs on one small server, so this avoids a second service |
 
@@ -298,7 +322,7 @@ Your file and its name **are sent** to the API to be checked. The file is not pr
 | MongoDB | Your email, password hash, hashed session and email tokens, check counts, job details, retry records, and encrypted Google permissions | Temporary records expire. The rest stays until you delete your account |
 | Google | Only what you choose to send to a Sheet or through Gmail | Controlled by your Google account |
 
-MongoDB never stores uploaded cells, file names, emails found in rows, or the reason a specific row failed. **History shows counts and dates, not your files.** You can't reopen an old CSV from it.
+For CSV checks, MongoDB stores summary counts and rule version, not uploaded cells or row-level rejection details. This route's retry records store a request hash, IDs, and a marker indicating whether the summary was saved. **History shows counts and dates, not your files.** You can't reopen an old CSV from it.
 
 Deleting your account removes everything it owns on the server. It does not remove Sheets or emails you already created.
 
